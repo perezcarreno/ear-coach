@@ -1,11 +1,10 @@
 /** Sizes and places on the console, in units of one channel strip's width. Pure numbers, no drawing. */
 
-export const BED = 3.55; // how deep the flat panel with the faders is, from the hinge to the armrest
-export const RISE = 1.1; // how long the sloping panel with the knobs is
-export const BRIDGE = 1.0; // how tall the meter bridge is
+export const BED = 3.5; // how deep the panel with the faders is, from the hinge under the meter bridge to the armrest
+export const BRIDGE = 1.3; // how tall the meter bridge is
 export const CENTER = 5; // how many strips wide the center section is, with the transport and the master fader
-export const FADER = { top: 1.25, bottom: 3.2 }; // how far from the hinge a fader cap sits at each end of its travel
-export const SEGMENTS = 12; // lights in one channel meter
+export const FADER = { top: 0.6, bottom: 3.05 }; // how far from the hinge a fader cap sits at each end of its travel
+export const LOUDEST = 0.8; // how far across its meter a channel's needle stands at the instrument's own loudest
 
 const VU_ZERO = 10 ** (-10 / 20); // the level a VU meter calls 0: 10 dB below full scale
 const VU_FULL = 10 ** (3 / 20); // the top of its scale, +3 dB, as a multiple of that
@@ -22,9 +21,9 @@ export function positionAt(distance: number): number {
   return unit((FADER.bottom - distance) / (FADER.bottom - FADER.top));
 }
 
-/** How many lights of a channel meter are on for a level from 0 to 1. */
-export function litSegments(level: number): number {
-  return Math.round(unit(level) * SEGMENTS);
+/** How far across its scale a channel's needle stands, from 0 to 1, for how brightly the instrument shows. */
+export function channelNeedle(level: number): number {
+  return unit(level) * LOUDEST;
 }
 
 /** How far across its scale a VU needle stands, from 0 to 1, for a level where 1 is full scale. */

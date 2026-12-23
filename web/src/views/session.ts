@@ -90,6 +90,10 @@ export class Session {
       mute: (index) => this.mixer.toggleMute(index),
       solo: (index) => this.mixer.toggleSolo(index),
       play: () => this.toggle(),
+      stop: () => this.stop(),
+      start: () => this.toStart(),
+      skip: (way) => this.engine.seek(this.engine.time() + way * SKIP_SECONDS),
+      cycle: () => (this.engine.loop ? this.clearLoop() : this.loopSection()),
       speed: (percent) => void this.loadSpeed(percent),
       clear: () => this.mixer.reset(),
     });
@@ -142,7 +146,10 @@ export class Session {
       this.speedButtons.set(speed, button);
       speeds.append(button);
     }
-    return el('div', { class: 'transport unseen' }, this.playButton, this.timeLabel, speeds);
+    const start = el('button', { onclick: () => this.toStart() }, 'Back to the start');
+    const back = el('button', { onclick: () => this.engine.seek(this.engine.time() - SKIP_SECONDS) }, `Back ${SKIP_SECONDS} seconds`);
+    const on = el('button', { onclick: () => this.engine.seek(this.engine.time() + SKIP_SECONDS) }, `Forward ${SKIP_SECONDS} seconds`);
+    return el('div', { class: 'transport unseen' }, this.playButton, start, back, on, this.timeLabel, speeds);
   }
 
   /** Something on the console moved: pass it on to the sound, the map and the next visit. */
@@ -189,7 +196,7 @@ export class Session {
     this.showSection(time);
     const said = `${clock(time)} / ${clock(this.chart.duration)}`;
     if (said !== this.timeLabel.textContent) this.timeLabel.textContent = said;
-    this.console.setTime(said);
+    this.console.setTime(said, time);
     this.frameId = requestAnimationFrame(() => this.frame());
   }
 
@@ -221,6 +228,17 @@ export class Session {
       return;
     }
     if (more || !song) this.moreTimer = window.setTimeout(() => void this.watchSecondPass(Boolean(more) || running), MORE_POLL_MS);
+  }
+
+  /** The stop button: stops the song where it is, and from a stop goes back to the start. */
+  private stop(): void {
+    if (this.engine.playing) this.toggle();
+    else this.toStart();
+  }
+
+  /** Back to the start of the song, or of the part that repeats. */
+  private toStart(): void {
+    this.engine.seek(this.engine.loop?.start ?? 0);
   }
 
   private showPlaying(): void {
@@ -261,6 +279,7 @@ export class Session {
   private showLoop(): void {
     const { loop } = this.engine;
     const on = Boolean(loop) && !this.picking;
+    this.console.setLooping(Boolean(loop));
     this.loopMarking.hidden = !this.picking;
     this.loopOn.hidden = !on;
     this.loopChoices.hidden = on || this.picking;
@@ -286,7 +305,7 @@ export class Session {
       Space: () => this.toggle(),
       ArrowLeft: () => this.engine.seek(this.engine.time() - SKIP_SECONDS),
       ArrowRight: () => this.engine.seek(this.engine.time() + SKIP_SECONDS),
-      Home: () => this.engine.seek(this.engine.loop?.start ?? 0),
+      Home: () => this.toStart(),
       KeyL: () => this.loopSection(),
       Escape: () => this.clearLoop(),
       Digit0: () => this.mixer.reset(),

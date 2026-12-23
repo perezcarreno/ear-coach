@@ -25,12 +25,14 @@ It is a sibling of [Bass Coach](https://github.com/perezcarreno/bass-coach) and
   brighter as it plays louder, measured against that instrument's own loudest moments, so a quiet
   part still shows.
 - **A console built like a studio desk.** The mixer is a 3D console in the style of a large
-  recording desk. You drag the fader caps, press MUTE and SOLO buttons that light up, and watch a
-  meter for every instrument and two VU needles for the output. Solo one or more strips and
+  recording desk, as wide as the song needs. You drag ridged metal fader caps, press the red MUTE
+  and the SOLO button beside each fader, and watch a VU meter with a name display over every
+  strip and two bigger ones for the output. Solo one or more strips and
   everything else goes silent. A silenced instrument turns grey on stage and keeps a faint trace
   of what it plays, so you can see what you are missing.
-- **Transport on the desk.** PLAY, the time, the speed buttons and CLEAR sit in the center section
-  next to the master fader.
+- **Transport on the desk.** The center section has the time counter, the speed buttons, CLEAR,
+  and a tape-machine transport: back to the start, back and forward five seconds, stop, play and
+  cycle, which repeats the section the song is in. The master fader sits beside them.
 - **A map of the song.** A strip across the top shows the sections (A, B, C) and one lane per
   instrument that is bright wherever that instrument plays. Click it to jump there.
 - **Practice tools.** Loop a section or any range you drag, and slow the song down to as little as
@@ -92,7 +94,7 @@ The first song that needs the second pass downloads a second model, which is 1.4
 To loop part of a song, click **Loop section** for the part that's playing, or click
 **Loop a range** and drag across the map. Drag a fader cap to move it, or click anywhere along
 its slot to bring it there. Double-click a fader to put it back at 0 dB. **CLEAR** lifts every
-solo and mute.
+solo and mute. Stop holds the song where it is, and a second press goes back to the start.
 
 ## Good to know
 
@@ -115,8 +117,8 @@ solo and mute.
   instrument as another. A recording of a single instrument gets a single strip.
 - Soloing a strip that is also muted plays it. Solo wins, so one click always lets you hear an
   instrument.
-- The knobs on the console and the strips without a name are for show. The faders, the MUTE and
-  SOLO buttons and the center section are the working parts.
+- Every control on the console works except the jog wheel, which only turns with the song. The
+  two monitor speakers beside a small console are for show, and their woofers move with the sound.
 - The same controls also exist as plain page controls under the 3D console, out of sight, so the
   Tab key and a screen reader can reach them.
 - Each song keeps one recording per instrument on disk, about 50 to 100 MB for a four-minute song,

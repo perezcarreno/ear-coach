@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CENTER, FADER, SEGMENTS, capAt, litSegments, needleAt, places, positionAt, vuMark } from './geometry';
+import { CENTER, FADER, LOUDEST, capAt, channelNeedle, needleAt, places, positionAt, vuMark } from './geometry';
 
 describe('fader travel', () => {
   it('runs from the bottom of the slot to the top', () => {
@@ -16,10 +16,11 @@ describe('fader travel', () => {
 });
 
 describe('meters', () => {
-  it('lights more of a channel meter the louder the instrument is', () => {
-    expect(litSegments(0)).toBe(0);
-    expect(litSegments(0.5)).toBe(SEGMENTS / 2);
-    expect(litSegments(3)).toBe(SEGMENTS);
+  it('swings a channel needle further the louder the instrument is, just past 0 at its loudest', () => {
+    expect(channelNeedle(0)).toBe(0);
+    expect(channelNeedle(0.5)).toBeCloseTo(LOUDEST / 2);
+    expect(channelNeedle(3)).toBe(LOUDEST);
+    expect(LOUDEST).toBeGreaterThan(vuMark(0));
   });
 
   it('puts 0 VU at 10 dB below full scale and pins the needle past +3', () => {
