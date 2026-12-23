@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ear-coach",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--directory", "analysis", "ear-coach"],
+      "port": 8772
+    }
+  ]
+}
