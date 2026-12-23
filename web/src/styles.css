@@ -451,44 +451,6 @@ a.song-main:hover h2 {
   flex: 1;
 }
 
-.time {
-  min-width: 96px;
-  font-size: var(--text-control);
-  font-variant-numeric: tabular-nums;
-}
-
-.segmented {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--edge);
-  border-radius: var(--radius);
-}
-
-.segmented button {
-  min-height: 26px;
-  padding: 0 10px;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  color: var(--dust);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  transition: background-color 0.15s, color 0.15s;
-}
-
-.segmented button:hover {
-  color: var(--paper);
-}
-
-.segmented button.on {
-  background: var(--paper);
-  color: var(--ink);
-  font-weight: 600;
-}
-
 /* The section strip, with the loop controls beside the strip they act on */
 
 .strip {
@@ -618,263 +580,30 @@ a.song-main:hover h2 {
   font-size: var(--text-control);
 }
 
-/* The desk: transport on the left, then one channel strip per instrument, then the master */
+/* The console is drawn in 3D. The page's own controls sit under it, out of sight, for the keyboard and screen readers. */
 
 .desk {
-  display: flex;
-  align-items: stretch;
-  background: var(--coal);
-  border-top: 1px solid var(--line);
-  z-index: 3;
-}
-
-.transport {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: var(--s3);
-  padding: var(--s4);
-  border-right: 1px solid var(--line);
-}
-
-.group {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.label {
-  margin-bottom: calc(var(--s2) * -1);
-  color: var(--dust);
-  font-size: var(--text-meta);
-}
-
-.play {
-  min-width: 88px;
-  min-height: 36px;
-}
-
-.play.on {
-  background: var(--paper);
-}
-
-.mixer {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-
-.strips {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-}
-
-.channel {
-  --track: var(--color, var(--paper)); /* the instrument's color, set on each strip */
-  display: flex;
-  flex: 1 0 84px;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s2);
-  max-width: 132px;
-  padding: var(--s3) var(--s2) var(--s2);
-  border-right: 1px solid var(--line);
-  border-top: 3px solid var(--track);
-  transition: border-color 0.15s, background-color 0.15s;
-}
-
-.channel-name {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--track);
-  font-size: var(--text-control);
-  font-weight: 600;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color 0.15s;
-}
-
-.channel-buttons {
-  display: flex;
-  gap: var(--s1);
-}
-
-.mute,
-.solo {
-  width: 30px;
-  height: 26px;
-  padding: 0;
-  background: transparent;
-  border: 1px solid var(--edge);
-  border-radius: 4px;
-  color: var(--dust);
-  font-size: var(--text-meta);
-  font-weight: 600;
-  line-height: 1;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.mute:hover,
-.solo:hover {
-  border-color: var(--dust);
-  color: var(--paper);
-}
-
-.mute.on {
-  background: var(--alarm);
-  border-color: var(--alarm);
-  color: var(--ink);
-}
-
-.solo.on {
-  background: var(--volt);
-  border-color: var(--volt);
-  color: var(--ink);
-}
-
-.channel-fader {
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  gap: var(--s2);
-  height: 132px;
-}
-
-.meter {
   position: relative;
-  width: 10px;
-  overflow: hidden;
+  flex: none;
+  height: clamp(280px, 42vh, 420px);
   background: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 3px;
 }
 
-.meter-fill {
+.console-view {
   position: absolute;
   inset: 0;
-  background: var(--track);
-  transform: scaleY(0);
-  transform-origin: bottom;
 }
 
-.meter-fill.over {
-  background: var(--alarm);
+.console-view canvas {
+  display: block;
+  touch-action: none;
 }
 
-.fader {
-  width: 30px;
-  height: 100%;
-  margin: 0;
-  appearance: none;
-  background: transparent;
-  writing-mode: vertical-lr;
-  direction: rtl;
-  cursor: grab;
-}
-
-.fader::-webkit-slider-runnable-track {
-  width: 4px;
-  background: var(--line);
-  border-radius: 2px;
-}
-
-.fader::-webkit-slider-thumb {
-  width: 26px;
-  height: 14px;
-  margin-right: -11px;
-  appearance: none;
-  background: linear-gradient(var(--paper) 0 5px, var(--track) 5px 9px, var(--paper) 9px);
-  border: 1px solid var(--ink);
-  border-radius: 3px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
-}
-
-.fader::-moz-range-track {
-  width: 4px;
-  background: var(--line);
-  border-radius: 2px;
-}
-
-.fader::-moz-range-thumb {
-  width: 26px;
-  height: 14px;
-  background: linear-gradient(var(--paper) 0 5px, var(--track) 5px 9px, var(--paper) 9px);
-  border: 1px solid var(--ink);
-  border-radius: 3px;
-}
-
-.fader:active {
-  cursor: grabbing;
-}
-
-.reading,
-.channel-key {
-  color: var(--dust);
-  font: 500 var(--text-meta) / 1 'DM Mono', ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-.channel-key {
-  min-height: 13px;
-  opacity: 0.6;
-}
-
-/* A strip silenced by its own mute, or cut by another strip's solo, goes grey. A soloed one is lit. */
-.channel[data-standing='muted'],
-.channel[data-standing='cut'] {
-  --track: #5a5d82;
-}
-
-.channel[data-standing='solo'] {
-  background: color-mix(in srgb, var(--volt) 9%, var(--coal));
-}
-
-.channel.master {
-  flex: none;
-  width: 124px;
-  max-width: none;
-  border-right: 0;
-  border-left: 1px solid var(--edge);
-}
-
-.out {
-  display: grid;
-  place-items: center;
-  height: 26px;
-  color: var(--dust);
-  font-size: var(--text-meta);
-}
-
-.transport .button:disabled {
-  border-color: var(--line);
-  color: var(--edge);
-  cursor: default;
-}
-
-.transport .button:disabled:hover {
-  background: transparent;
-}
-
-@media (max-width: 760px) {
-  .desk {
-    flex-direction: column;
-  }
-
-  .transport {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: var(--s2) var(--s4);
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .label {
-    margin: 0;
-  }
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

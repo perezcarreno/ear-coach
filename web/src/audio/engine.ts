@@ -28,7 +28,7 @@ export class Engine {
 
   private readonly channels = new Map<string, Channel>();
   private readonly master: GainNode;
-  private readonly masterMeter: AnalyserNode;
+  private readonly outputMeters: [AnalyserNode, AnalyserNode]; // what reaches the left speaker, and the right
   private readonly heard = new Float32Array(METER_SAMPLES);
   private sources: AudioBufferSourceNode[] = [];
   private startedAt = 0;
@@ -37,8 +37,11 @@ export class Engine {
   constructor(tracks: string[]) {
     const { context } = this;
     this.master = context.createGain();
-    this.masterMeter = this.buildMeter();
-    this.master.connect(this.masterMeter).connect(context.destination);
+    this.outputMeters = [this.buildMeter(), this.buildMeter()];
+    const sides = context.createChannelSplitter(2);
+    this.master.connect(context.destination);
+    this.master.connect(sides);
+    this.outputMeters.forEach((meter, side) => sides.connect(meter, side));
     for (const track of tracks) {
       const channel = { recording: null, meter: this.buildMeter(), fader: context.createGain() };
       channel.meter.connect(channel.fader).connect(this.master);
@@ -74,9 +77,9 @@ export class Engine {
     return channel && this.playing ? this.read(channel.meter) : 0;
   }
 
-  /** How loud everything that reaches the speakers is right now. */
-  masterLevel(): number {
-    return this.playing ? this.read(this.masterMeter) : 0;
+  /** How loud what reaches the left and the right speaker is right now. */
+  masterLevels(): [number, number] {
+    return this.playing ? [this.read(this.outputMeters[0]), this.read(this.outputMeters[1])] : [0, 0];
   }
 
   time(): number {

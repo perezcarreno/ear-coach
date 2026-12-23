@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Strip, UNITY, faderGain, faderLabel, gains, standings } from './mix';
+import { type Strip, UNITY, faderAt, faderGain, faderLabel, gains, standings } from './mix';
 
 const strip = (over: Partial<Strip> = {}): Strip => ({ fader: UNITY, muted: false, soloed: false, ...over });
 
@@ -11,6 +11,12 @@ describe('faders', () => {
 
   it('adds about 6 dB at the top of its travel', () => {
     expect(20 * Math.log10(faderGain(1))).toBeCloseTo(6.2, 1);
+  });
+
+  it('has a place for every decibel mark, which is where that gain is reached', () => {
+    expect(faderAt(0)).toBe(UNITY);
+    expect(20 * Math.log10(faderGain(faderAt(-20)))).toBeCloseTo(-20);
+    expect(faderAt(40)).toBe(1);
   });
 
   it('is printed in decibels', () => {

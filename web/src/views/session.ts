@@ -2,6 +2,7 @@ import { api } from '../api';
 import { usableLoop } from '../audio/clock';
 import { Engine } from '../audio/engine';
 import { brightness, settle } from '../audio/meter';
+import { Console } from '../console/desk';
 import { type Settings, loadSettings, saveSettings } from '../settings';
 import { Stage } from '../stage/scene';
 import { clock } from '../theme';
@@ -13,15 +14,16 @@ import { Mixer } from './mixer';
 const SPEEDS = [50, 60, 70, 80, 90, 100];
 const SKIP_SECONDS = 5;
 
-/** One song open on the console: the stage shows what each instrument is doing, and the mixer decides what you hear. */
+/** One song open on the console: the stage shows what each instrument is doing, and the console decides what you hear. */
 export class Session {
   private readonly engine: Engine;
   private readonly settings: Settings = loadSettings();
   private readonly mixer: Mixer;
   private readonly stageHost = el('div', { class: 'stage-view' });
+  private readonly consoleHost = el('div', { class: 'console-view' });
   private readonly mapCanvas = el('canvas', { class: 'map' });
   private readonly timeLabel = el('span', { class: 'time' }, '0:00');
-  private readonly playButton = el('button', { class: 'primary play', onclick: () => this.toggle() }, 'Play');
+  private readonly playButton = el('button', { class: 'play', onclick: () => this.toggle() }, 'Play');
   private readonly sectionButton = el('button', { class: 'button', title: 'Repeat the section the song is in (L)', onclick: () => this.loopSection() });
   private readonly rangeButton = el('button', { class: 'button', title: 'Then drag across the strip to mark the part to repeat', onclick: () => this.pickRange(true) }, 'Loop a range');
   private readonly loopName = el('strong', {});
@@ -45,6 +47,8 @@ export class Session {
   private readonly speedButtons = new Map<number, HTMLButtonElement>();
   private readonly map: SectionMap;
   private readonly stage: Stage;
+  private readonly console: Console;
+  private speed = 100;
   private readonly shown: number[]; // how brightly each instrument shows right now, 0 to 1
   private picking = false;
   private sectionShown: string | null = null;
@@ -70,9 +74,18 @@ export class Session {
     });
     const strip = el('div', { class: 'strip' }, this.loopBox, this.mapCanvas);
     const stage = el('div', { class: 'stage' }, this.stageHost, this.busy);
-    const desk = el('div', { class: 'desk' }, this.buildTransport(), this.mixer.element);
+    const desk = el('div', { class: 'desk' }, this.consoleHost, this.buildTransport(), this.mixer.element);
     root.replaceChildren(el('div', { class: 'session' }, this.buildTop(), strip, stage, desk));
     this.stage = new Stage(this.stageHost, chart.tracks, (index) => this.mixer.toggleSolo(index));
+    this.console = new Console(this.consoleHost, chart.tracks, {
+      fader: (index, position) => this.mixer.setFader(index, position),
+      master: (position) => this.mixer.setMaster(position),
+      mute: (index) => this.mixer.toggleMute(index),
+      solo: (index) => this.mixer.toggleSolo(index),
+      play: () => this.toggle(),
+      speed: (percent) => void this.loadSpeed(percent),
+      clear: () => this.mixer.reset(),
+    });
 
     this.engine.onStop = () => this.showPlaying();
     window.addEventListener('keydown', this.onKey);
@@ -81,6 +94,8 @@ export class Session {
       (event.target as HTMLElement).closest('button')?.blur();
     });
     this.mixed(false);
+    this.showPlaying();
+    this.showSpeed();
     this.showLoop();
     this.showSection(0);
     this.frameId = requestAnimationFrame(() => this.frame());
@@ -91,6 +106,7 @@ export class Session {
     cancelAnimationFrame(this.frameId);
     window.removeEventListener('keydown', this.onKey);
     this.stage.dispose();
+    this.console.dispose();
     this.engine.dispose();
   }
 
@@ -104,18 +120,19 @@ export class Session {
       el('span', { class: 'tempo' }, `${Math.round(this.chart.tempo)} BPM`),
       el('span', { class: 'tempo' }, found),
       el('span', { class: 'spacer' }),
-      el('span', { class: 'tip' }, 'Press S on a strip, or click an instrument on stage, to hear it alone.'),
+      el('span', { class: 'tip' }, 'Press SOLO on a strip, or click an instrument on stage, to hear it alone.'),
     );
   }
 
+  /** The page's own play and speed buttons. Like the mixer's, they are out of sight under the 3D console. */
   private buildTransport(): HTMLElement {
-    const speeds = el('div', { class: 'segmented' });
+    const speeds = el('div', { class: 'speeds' });
     for (const speed of SPEEDS) {
-      const button = el('button', { onclick: () => void this.loadSpeed(speed) }, `${speed}%`);
+      const button = el('button', { onclick: () => void this.loadSpeed(speed) }, `${speed}% speed`);
       this.speedButtons.set(speed, button);
       speeds.append(button);
     }
-    return el('div', { class: 'transport' }, el('div', { class: 'group' }, this.playButton, this.timeLabel), el('span', { class: 'label' }, 'Speed'), speeds, this.mixer.clear);
+    return el('div', { class: 'transport unseen' }, this.playButton, this.timeLabel, speeds);
   }
 
   /** Something on the console moved: pass it on to the sound, the map and the next visit. */
@@ -124,6 +141,7 @@ export class Session {
     this.chart.tracks.forEach((track, index) => this.engine.setGain(track.id, gains[index]));
     this.engine.setMaster(this.mixer.masterGain());
     this.map.setStandings(this.mixer.standings());
+    this.console.setStrips(this.mixer.strips, this.mixer.standings(), this.mixer.master);
     if (!remember) return;
     this.settings.master = this.mixer.master;
     this.settings.faders[this.songId] = this.mixer.faders();
@@ -136,7 +154,8 @@ export class Session {
     try {
       await this.engine.load(this.songId, speed, this.chart.duration);
       if (this.closed) return;
-      this.speedButtons.forEach((button, each) => button.classList.toggle('on', each === speed));
+      this.speed = speed;
+      this.showSpeed();
       this.busy.hidden = true;
     } catch (problem) {
       this.busy.textContent = (problem as Error).message;
@@ -151,11 +170,15 @@ export class Session {
     this.chart.tracks.forEach((track, index) => {
       this.shown[index] = settle(this.shown[index], brightness(this.engine.level(track.id), track.peak), seconds);
     });
-    this.mixer.showLevels(this.shown, this.engine.masterLevel());
+    const output = this.engine.masterLevels();
+    this.mixer.showLevels(this.shown, Math.max(...output));
     this.stage.frame(this.shown, this.mixer.standings(), seconds);
+    this.console.frame(this.shown, output, seconds);
     this.map.draw(time, this.engine.loop);
     this.showSection(time);
-    this.timeLabel.textContent = `${clock(time)} / ${clock(this.chart.duration)}`;
+    const said = `${clock(time)} / ${clock(this.chart.duration)}`;
+    if (said !== this.timeLabel.textContent) this.timeLabel.textContent = said;
+    this.console.setTime(said);
     this.frameId = requestAnimationFrame(() => this.frame());
   }
 
@@ -166,7 +189,12 @@ export class Session {
 
   private showPlaying(): void {
     this.playButton.textContent = this.engine.playing ? 'Pause' : 'Play';
-    this.playButton.classList.toggle('on', this.engine.playing);
+    this.console.setPlaying(this.engine.playing);
+  }
+
+  private showSpeed(): void {
+    this.speedButtons.forEach((button, each) => button.setAttribute('aria-pressed', String(each === this.speed)));
+    this.console.setSpeed(this.speed);
   }
 
   private setLoop(start: number, end: number): void {

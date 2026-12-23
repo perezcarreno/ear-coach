@@ -1,29 +1,29 @@
 import { type Standing, type Strip, UNITY, faderGain, faderLabel, gains, standings } from '../audio/mix';
-import { trackColor } from '../theme';
 import type { Track } from '../types';
 import { el } from '../ui/dom';
 
-const MASTER_FLOOR_DB = 48; // the master meter runs from this far below full scale up to full scale
+const MASTER_FLOOR_DB = 48; // the output meter runs from this far below full scale up to full scale
+const READING_MS = 200; // how often the meters are read out to a screen reader
 
-/** The parts of one channel strip that change while the song plays. */
+/** The page's own controls for one strip. They are not seen: the console is drawn in 3D over them. */
 interface StripView {
   root: HTMLElement;
   mute: HTMLButtonElement;
   solo: HTMLButtonElement;
   fader: HTMLInputElement;
-  reading: HTMLElement;
-  meter: HTMLElement;
+  meter: HTMLMeterElement;
 }
 
-/** How full the master meter is, from 0 to 1, for a level where 1 is full scale. */
+/** How full the output meter is, from 0 to 1, for a level where 1 is full scale. */
 export function masterFill(level: number): number {
   if (level <= 0) return 0;
   return Math.max(0, Math.min(1, 1 + (20 * Math.log10(level)) / MASTER_FLOOR_DB));
 }
 
 /**
- * The console: one channel strip per instrument with a fader, mute and solo, and a master fader.
- * It owns where every control stands and tells its host whenever one of them moves.
+ * Where every control of the console stands: a fader, mute and solo per instrument, and a master fader.
+ * It tells its host whenever one of them moves. It also keeps a plain copy of the console in the page,
+ * out of sight, so the keyboard and a screen reader can work the same controls the 3D console shows.
  */
 export class Mixer {
   readonly element: HTMLElement;
@@ -31,15 +31,18 @@ export class Mixer {
   master: number;
 
   private readonly views: StripView[];
-  private readonly masterMeter = el('div', { class: 'meter-fill' });
-  /** Lifts every mute and solo. It sits with the transport, where there is room for its name. */
-  readonly clear = el('button', { class: 'button', title: 'Let every instrument sound again (0)', onclick: () => this.reset() }, 'Clear solo and mute');
+  private readonly masterFader: HTMLInputElement;
+  private readonly masterMeter = el('meter', { class: 'output', min: 0, max: 1, 'aria-label': 'Output level' });
+  private readonly clear = el('button', { class: 'clear', onclick: () => this.reset() }, 'Clear solo and mute');
+  private read = 0;
 
   constructor(private readonly tracks: Track[], faders: Record<string, number>, master: number, private readonly changed: () => void) {
     this.strips = tracks.map((track) => ({ fader: faders[track.id] ?? UNITY, muted: false, soloed: false }));
     this.master = master;
     this.views = tracks.map((track, index) => this.buildStrip(track, index));
-    this.element = el('div', { class: 'mixer' }, el('div', { class: 'strips' }, ...this.views.map((view) => view.root)), this.buildMaster());
+    this.masterFader = this.buildFader('Master level', master, (position) => this.setMaster(position));
+    const output = el('div', { class: 'channel master' }, el('span', {}, 'Master'), this.masterFader, this.masterMeter, this.clear);
+    this.element = el('div', { class: 'mixer unseen' }, el('div', { class: 'strips' }, ...this.views.map((view) => view.root)), output);
     this.show();
   }
 
@@ -60,6 +63,17 @@ export class Mixer {
     return Object.fromEntries(this.tracks.map((track, index) => [track.id, this.strips[index].fader]));
   }
 
+  setFader(index: number, position: number): void {
+    if (!this.strips[index]) return;
+    this.strips[index].fader = Math.max(0, Math.min(1, position));
+    this.update();
+  }
+
+  setMaster(position: number): void {
+    this.master = Math.max(0, Math.min(1, position));
+    this.update();
+  }
+
   toggleMute(index: number): void {
     if (!this.strips[index]) return;
     this.strips[index].muted = !this.strips[index].muted;
@@ -78,11 +92,13 @@ export class Mixer {
     this.update();
   }
 
-  /** Moves the meters. `levels` is how brightly each instrument shows, 0 to 1, and `master` the output where 1 is full scale. */
-  showLevels(levels: number[], master: number): void {
-    this.views.forEach((view, index) => (view.meter.style.transform = `scaleY(${levels[index].toFixed(3)})`));
-    this.masterMeter.style.transform = `scaleY(${masterFill(master).toFixed(3)})`;
-    this.masterMeter.classList.toggle('over', master >= 1);
+  /** Reads the meters out, a few times a second. `levels` is how brightly each instrument shows, and `output` what reaches the speakers. */
+  showLevels(levels: number[], output: number): void {
+    const now = performance.now();
+    if (now - this.read < READING_MS) return;
+    this.read = now;
+    this.views.forEach((view, index) => (view.meter.value = Number(levels[index].toFixed(2))));
+    this.masterMeter.value = Number(masterFill(output).toFixed(2));
   }
 
   private update(): void {
@@ -95,62 +111,27 @@ export class Mixer {
     this.views.forEach((view, index) => {
       const strip = this.strips[index];
       view.root.dataset.standing = all[index];
-      view.mute.classList.toggle('on', strip.muted);
       view.mute.setAttribute('aria-pressed', String(strip.muted));
-      view.solo.classList.toggle('on', strip.soloed);
       view.solo.setAttribute('aria-pressed', String(strip.soloed));
-      view.reading.textContent = faderLabel(strip.fader);
+      view.fader.value = String(strip.fader);
+      view.fader.setAttribute('aria-valuetext', `${faderLabel(strip.fader)} dB`);
     });
+    this.masterFader.value = String(this.master);
+    this.masterFader.setAttribute('aria-valuetext', `${faderLabel(this.master)} dB`);
     this.clear.disabled = !this.strips.some((strip) => strip.muted || strip.soloed);
   }
 
   private buildStrip(track: Track, index: number): StripView {
-    const mute = el('button', { class: 'mute', title: `Mute ${track.name} (Shift ${index + 1})`, onclick: () => this.toggleMute(index) }, 'M');
-    const solo = el('button', { class: 'solo', title: `Solo ${track.name} (${index + 1})`, onclick: () => this.toggleSolo(index) }, 'S');
-    const fader = this.buildFader(`${track.name} level`, this.strips[index].fader, (position) => (this.strips[index].fader = position));
-    const reading = el('span', { class: 'reading' });
-    const meter = el('div', { class: 'meter-fill' });
-    const root = el(
-      'div',
-      { class: 'channel', style: `--color:${trackColor(track.id)}` },
-      el('span', { class: 'channel-name', title: track.name }, track.name),
-      el('div', { class: 'channel-buttons' }, mute, solo),
-      el('div', { class: 'channel-fader' }, el('div', { class: 'meter' }, meter), fader),
-      reading,
-      el('span', { class: 'channel-key' }, index < 9 ? String(index + 1) : ''),
-    );
-    return { root, mute, solo, fader, reading, meter };
+    const mute = el('button', { class: 'mute', onclick: () => this.toggleMute(index) }, `Mute ${track.name}`);
+    const solo = el('button', { class: 'solo', onclick: () => this.toggleSolo(index) }, `Solo ${track.name}`);
+    const fader = this.buildFader(`${track.name} level`, this.strips[index].fader, (position) => this.setFader(index, position));
+    const meter = el('meter', { min: 0, max: 1, 'aria-label': `${track.name} is playing this loud` });
+    return { root: el('div', { class: 'channel' }, el('span', {}, track.name), mute, solo, fader, meter), mute, solo, fader, meter };
   }
 
-  private buildMaster(): HTMLElement {
-    const reading = el('span', { class: 'reading' }, faderLabel(this.master));
-    const fader = this.buildFader('Master level', this.master, (position) => {
-      this.master = position;
-      reading.textContent = faderLabel(position);
-    });
-    return el(
-      'div',
-      { class: 'channel master' },
-      el('span', { class: 'channel-name' }, 'Master'),
-      el('div', { class: 'channel-buttons' }, el('span', { class: 'out' }, 'Out')),
-      el('div', { class: 'channel-fader' }, el('div', { class: 'meter' }, this.masterMeter), fader),
-      reading,
-      el('span', { class: 'channel-key' }),
-    );
-  }
-
-  /** A vertical fader. A double click puts it back at unity, as on a console's 0 mark. */
   private buildFader(label: string, position: number, moved: (position: number) => void): HTMLInputElement {
-    const fader = el('input', { class: 'fader', type: 'range', min: '0', max: '1', step: '0.005', value: String(position), 'aria-label': label, title: 'Double-click for 0 dB' });
-    fader.addEventListener('input', () => {
-      moved(Number(fader.value));
-      this.update();
-    });
-    fader.addEventListener('dblclick', () => {
-      fader.value = String(UNITY);
-      moved(UNITY);
-      this.update();
-    });
+    const fader = el('input', { class: 'fader', type: 'range', min: '0', max: '1', step: '0.005', value: String(position), 'aria-label': label });
+    fader.addEventListener('input', () => moved(Number(fader.value)));
     return fader;
   }
 }

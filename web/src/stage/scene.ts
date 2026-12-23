@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -6,18 +7,14 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Standing } from '../audio/mix';
 import { INK, trackColor } from '../theme';
 import type { Track } from '../types';
+import { buildHouse } from './house';
 import { spots } from './layout';
-import { LAMP_HEIGHT, Performer } from './performer';
-import { boardsTexture, curtainTexture } from './textures';
+import { Performer } from './performer';
+import { STAGE, StageSet, TRIM } from './set';
 
-const STAGE = { width: 20, depth: 10, rise: 1.3 }; // the stage floor is at height 0, this far above the front of the house
-const OPENING = 7.7; // how high the stage opening is
-const RAKE = 0.09; // how much the house floor climbs for every step back from the stage
-const VIEW = { angle: 34, width: 25.5, height: 12.2, eye: 6.8, aim: 2.3, focus: -3 }; // what the booth must see, and from how high
-const TRIM = '#6f66d8'; // the neon lines on the building itself, kept apart from the instrument colors
-const BACKGROUND = new THREE.Color(INK);
+const VIEW = { angle: 34, width: 24.5, height: 11.7, eye: 6.3, aim: 2.8, focus: -3 }; // what the booth must see, and from how high
 const RISER = { from: 0.6, height: 1.3 }; // instruments this far back or farther stand on a platform, to be seen over the front row
-const DARK = new THREE.MeshStandardMaterial({ color: '#17143a', roughness: 0.8 });
+const BACKGROUND = new THREE.Color(INK);
 
 /** The 3D view: an empty theater seen from the mixing booth, with a place on stage for every instrument. */
 export class Stage {
@@ -26,6 +23,7 @@ export class Stage {
   private readonly camera = new THREE.PerspectiveCamera(VIEW.angle, 1, 0.1, 200);
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
+  private readonly set = new StageSet();
   private readonly performers: Performer[];
   private readonly houseGlow = new THREE.PointLight('#ffffff', 0, 60, 1.2); // what the stage throws onto the seats
   private readonly colors: THREE.Color[];
@@ -40,23 +38,20 @@ export class Stage {
     host.appendChild(this.renderer.domElement);
 
     this.scene.background = BACKGROUND;
-    this.scene.fog = new THREE.Fog(BACKGROUND, 26, 80);
-    const work = new THREE.PointLight(TRIM, 34, 40, 1.4); // a dim light that is always on, so a silent stage is not a black one
-    work.position.set(0, 6.4, -3);
-    this.scene.add(new THREE.HemisphereLight('#9aa0e8', '#05040c', 0.5), this.houseGlow, work);
-    this.houseGlow.position.set(0, 6, 2.5);
-    this.buildStage();
-    this.buildHouse();
+    this.scene.fog = new THREE.Fog(BACKGROUND, 30, 90);
+    this.light();
+    this.scene.add(this.set.group, buildHouse());
     this.colors = tracks.map((track) => new THREE.Color(trackColor(track.id)));
     this.performers = spots(tracks.map((track) => track.id)).map((spot, index) => {
       const riser = spot.depth >= RISER.from ? RISER.height : 0;
-      const place = new THREE.Vector3(spot.x * (STAGE.width / 2 - 2.4), riser, -1.2 - spot.depth * (STAGE.depth - 2.6));
-      if (riser) this.scene.add(this.box([4.2, riser, 3], [place.x, riser / 2, place.z]));
+      const place = new THREE.Vector3(spot.x * (STAGE.width / 2 - 2.6), riser, -1.2 - spot.depth * (STAGE.depth - 2.6));
+      if (riser) this.scene.add(this.buildRiser(place));
       return new Performer(tracks[index], place, riser > 0);
     });
     this.scene.add(...this.performers.map((performer) => performer.group));
+    this.set.hideFromMirror(this.performers.map((performer) => performer.sign));
 
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.55, 0.62);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.6, 0.6);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(this.bloom);
@@ -82,8 +77,10 @@ export class Stage {
       this.blend.b += this.colors[index].b * sounding;
       lit += sounding;
     });
-    this.houseGlow.color.copy(this.blend).multiplyScalar(1 / Math.max(lit, 0.001));
+    this.blend.multiplyScalar(1 / Math.max(lit, 0.001));
+    this.houseGlow.color.copy(this.blend);
     this.houseGlow.intensity = 60 * Math.min(1.6, lit);
+    this.set.tint(this.blend, Math.min(1, lit / 2));
     this.composer.render();
   }
 
@@ -100,6 +97,7 @@ export class Stage {
   dispose(): void {
     this.observer.disconnect();
     for (const performer of this.performers) performer.dispose();
+    this.scene.environment?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -113,69 +111,28 @@ export class Stage {
     this.camera.updateProjectionMatrix();
   }
 
-  private buildStage(): void {
-    const boards = new THREE.Mesh(new THREE.PlaneGeometry(STAGE.width, STAGE.depth + 0.6), new THREE.MeshStandardMaterial({ map: boardsTexture(), roughness: 0.5, metalness: 0.25 }));
-    boards.rotation.x = -Math.PI / 2;
-    boards.position.set(0, 0, -STAGE.depth / 2 + 0.3);
-    const curtain = new THREE.MeshStandardMaterial({ map: curtainTexture(), roughness: 0.9 });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(STAGE.width + 4, OPENING + 3), curtain);
-    back.position.set(0, OPENING / 2, -STAGE.depth - 0.2);
-    const wings = [-1, 1].map((side) => {
-      const wing = new THREE.Mesh(new THREE.PlaneGeometry(STAGE.depth + 1, OPENING + 3), curtain);
-      wing.position.set(side * (STAGE.width / 2 + 0.4), OPENING / 2, -STAGE.depth / 2);
-      wing.rotation.y = -side * (Math.PI / 2 - 0.12);
-      return wing;
-    });
-    const apron = this.box([STAGE.width + 0.4, STAGE.rise, 0.5], [0, -STAGE.rise / 2, 0.55]);
-    const pillars = [-1, 1].map((side) => this.box([2.4, OPENING + STAGE.rise + 2, 1.6], [side * (STAGE.width / 2 + 1.2), (OPENING + 2 - STAGE.rise) / 2, 0.9]));
-    const header = this.box([STAGE.width + 4.8, 2, 1.6], [0, OPENING + 1, 0.9]);
-    const truss = [-2.2, -6.4].map((z) => this.box([STAGE.width, 0.14, 0.14], [0, LAMP_HEIGHT + 0.32, z]));
-    const edge = OPENING + 0.02;
-    const trims = [
-      this.neon([STAGE.width + 0.4, 0.05, 0.05], [0, 0.02, 0.82]),
-      this.neon([STAGE.width, 0.05, 0.05], [0, edge, 1.72]),
-      ...[-1, 1].map((side) => this.neon([0.05, edge, 0.05], [side * STAGE.width / 2, edge / 2, 1.72])),
-    ];
-    this.scene.add(boards, back, ...wings, apron, ...pillars, header, ...truss, ...trims);
+  /** A faint room to reflect in the shiny parts, sky and ground light, and one dim lamp that is always on over the stage. */
+  private light(): void {
+    const room = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = room.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.12;
+    room.dispose();
+    const work = new THREE.PointLight(TRIM, 10, 40, 1.4); // so a silent stage is not a black one
+    work.position.set(0, 6.4, -3);
+    this.houseGlow.position.set(0, 6, 2.5);
+    this.scene.add(new THREE.HemisphereLight('#9aa0e8', '#05040c', 0.45), this.houseGlow, work);
   }
 
-  /** The house: a floor that climbs toward the booth, rows of empty seats, and side walls with lines of light. */
-  private buildHouse(): void {
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: '#08071a', roughness: 0.95 }));
-    floor.rotation.x = -Math.PI / 2 - Math.atan(RAKE);
-    floor.position.set(0, -STAGE.rise + RAKE * 30, 30);
-    const walls = [-1, 1].flatMap((side) => {
-      const wall = this.box([0.4, 22, 60], [side * 17, 6, 28]);
-      const lines = [6, 12, 18, 24].map((z) => this.neon([0.05, 5, 0.05], [side * 16.75, 3.5 + RAKE * z, z], 0.55));
-      return [wall, ...lines];
-    });
-    this.scene.add(floor, ...walls, this.buildSeats());
-  }
-
-  private buildSeats(): THREE.InstancedMesh {
-    const places: THREE.Vector3[] = [];
-    for (let z = 1.9; z <= 14; z += 1.15) {
-      for (let x = -13.6; x <= 13.61; x += 0.85) {
-        if (Math.abs(x) > 0.8) places.push(new THREE.Vector3(x, -STAGE.rise + RAKE * z + 0.5, z));
-      }
-    }
-    const seats = new THREE.InstancedMesh(new THREE.BoxGeometry(0.68, 0.62, 0.16), new THREE.MeshStandardMaterial({ color: '#2a2560', emissive: '#0d0b26', roughness: 0.5, metalness: 0.1 }), places.length);
-    const spot = new THREE.Matrix4();
-    places.forEach((place, index) => seats.setMatrixAt(index, spot.makeTranslation(place)));
-    return seats;
-  }
-
-  private box(size: [number, number, number], at: [number, number, number]): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), DARK);
-    mesh.position.set(...at);
-    return mesh;
-  }
-
-  /** A thin line of light on the building. */
-  private neon(size: [number, number, number], at: [number, number, number], strength = 1): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial({ color: new THREE.Color(TRIM).multiplyScalar(strength) }));
-    mesh.position.set(...at);
-    return mesh;
+  /** The platform under an instrument in the back row, with a line of light along its front edge. */
+  private buildRiser(place: THREE.Vector3): THREE.Group {
+    const riser = new THREE.Group();
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.3, place.y, 3), new THREE.MeshStandardMaterial({ color: '#12102a', roughness: 0.5, metalness: 0.3 }));
+    deck.position.y = place.y / 2;
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.04, 0.04), new THREE.MeshBasicMaterial({ color: new THREE.Color(TRIM).multiplyScalar(0.7) }));
+    edge.position.set(0, place.y, 1.5);
+    riser.add(deck, edge);
+    riser.position.set(place.x, 0, place.z);
+    return riser;
   }
 
   /** Which instrument is under the pointer, or -1 when it is over none. */

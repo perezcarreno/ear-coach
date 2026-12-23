@@ -15,6 +15,11 @@ export function faderGain(position: number): number {
   return (Math.max(0, Math.min(1, position)) / UNITY) ** CURVE;
 }
 
+/** Where a fader sits to turn the sound up or down by this many decibels. The marks beside a fader are drawn with it. */
+export function faderAt(decibels: number): number {
+  return Math.max(0, Math.min(1, UNITY * 10 ** (decibels / (20 * CURVE))));
+}
+
 /** The same in decibels, as a console prints it beside the fader. */
 export function faderLabel(position: number): string {
   const gain = faderGain(position);
