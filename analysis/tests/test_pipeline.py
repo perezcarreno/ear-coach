@@ -3,7 +3,7 @@ import json
 import numpy as np
 import soundfile as sf
 
-from ear_coach import orchestra, pipeline
+from ear_coach import models, pipeline
 from ear_coach.progress import Progress
 
 RATE = 8000
@@ -108,10 +108,17 @@ def test_second_pass_is_for_songs_where_unnamed_instruments_play_a_real_part():
     assert not pipeline.worth_a_closer_look(chart_with({"piano": 9.0}))
 
 
+def here(tmp_path, monkeypatch, *downloaded):
+    """A models folder that holds only these models."""
+    monkeypatch.setattr(models, "FOLDER", tmp_path / "models")
+    (tmp_path / "models").mkdir(exist_ok=True)
+    for model in downloaded:
+        model.weights.write_bytes(b"weights")
+
+
 def stored(tmp_path, monkeypatch, **playing):
     """A song after its first pass, and a model that is already on this computer."""
-    monkeypatch.setattr(orchestra, "WEIGHTS", tmp_path / "model.ckpt")
-    orchestra.WEIGHTS.write_bytes(b"weights")
+    here(tmp_path, monkeypatch, models.ORCHESTRA)
     folder = tmp_path / "my-song"
     sounds = {name: tone(10.0, level) for name, level in playing.items()}
     chart = pipeline.build_chart("My Song", 10.0, [0.5, 1.0], pipeline.write_tracks(sounds, RATE, folder))
@@ -152,3 +159,29 @@ def test_song_stays_as_it_was_when_the_second_pass_fails(tmp_path, monkeypatch):
     assert [track["name"] for track in saved["tracks"]] == ["Piano", "Other"]
     assert saved["note"].endswith("the orchestra model did not finish")
     assert (folder / "stems" / "other.flac").exists() and (folder / "stems-70").exists()
+
+
+def test_main_model_separates_the_song_when_it_is_on_this_computer(tmp_path, monkeypatch):
+    here(tmp_path, monkeypatch, models.BAND)
+    ran = []
+    monkeypatch.setattr(pipeline, "follow", lambda command, heard, settings=None: ran.append((command[2], settings)) or 0)
+    assert pipeline.separate(tmp_path / "source.wav", tmp_path) == (tmp_path / "band", "")
+    assert ran == [("ear_coach.band", pipeline.GPU_MEMORY)]
+
+
+def test_older_model_steps_in_when_the_main_one_is_missing_or_fails(tmp_path, monkeypatch):
+    here(tmp_path, monkeypatch)
+    ran = []
+    monkeypatch.setattr(pipeline, "follow", lambda command, heard, settings=None: ran.append(command[2]) or int(command[2] != "demucs"))
+    demucs = (tmp_path / pipeline.DEMUCS / "source", pipeline.FALLBACK_NOTE)
+    assert pipeline.separate(tmp_path / "source.wav", tmp_path) == demucs and ran == ["demucs"]
+    models.BAND.weights.write_bytes(b"weights")
+    assert pipeline.separate(tmp_path / "source.wav", tmp_path) == demucs and ran == ["demucs", "ear_coach.band", "demucs"]
+
+
+def test_song_is_still_analyzed_when_the_main_model_cannot_be_downloaded(monkeypatch):
+    def offline(model, heard):
+        raise OSError("no network")
+
+    monkeypatch.setattr(models, "fetch", offline)
+    pipeline.get_model()

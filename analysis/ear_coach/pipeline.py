@@ -17,10 +17,11 @@ import librosa
 import numpy as np
 import soundfile as sf
 
-from ear_coach import levels, orchestra
+from ear_coach import band, levels, models, orchestra
 from ear_coach.progress import (
     BEAT,
     FETCHING,
+    GETTING,
     LISTENING,
     ORCHESTRA,
     READING,
@@ -35,8 +36,9 @@ from ear_coach.structure import find_sections
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARY = ROOT / "library"
 PACES = "timings.json"  # in the library: how fast this computer got through each step of earlier songs
-MODEL = "htdemucs_6s"  # the Demucs model that separates the most instruments
+DEMUCS = "htdemucs_6s"  # the older, faster model that steps in when the main one cannot run
 DEVICES = ("mps", "cpu")
+FALLBACK_NOTE = "Separated with the older Demucs model, because the main one could not run on this computer"
 SEPARATED = ("vocals", "drums", "bass", "guitar", "piano", "other")  # what the first separation returns
 # Every instrument a song can end up with, in the order the mixer shows them, with the name on its strip.
 INSTRUMENTS = {
@@ -51,7 +53,7 @@ INSTRUMENTS = {
     "other": "Other",
 }
 REST = "other"  # where the sound of an instrument that is not in the song goes, so nothing is lost
-# The second pass may use this share of the memory the Apple GPU offers. Past it the pass fails
+# A separation may use this share of the memory the Apple GPU offers. Past it the run fails
 # instead of pushing the rest of the computer into swap.
 GPU_MEMORY = {"PYTORCH_MPS_HIGH_WATERMARK_RATIO": "0.3", "PYTORCH_MPS_LOW_WATERMARK_RATIO": "0.25"}
 STEPS = (READING, SEPARATING, LISTENING, BEAT, SECTIONS)
@@ -67,16 +69,18 @@ Sounds = dict[str, np.ndarray]
 def analyze(song: Path, title: str | None = None, progress: Progress | None = None) -> Path:
     progress = progress or Progress(announce=print)
     folder = LIBRARY / slugify(song.stem)
-    progress.plan(STEPS, load_paces(LIBRARY / PACES))
+    progress.plan(STEPS if models.BAND.weights.exists() else (GETTING, *STEPS), load_paces(LIBRARY / PACES))
     with tempfile.TemporaryDirectory() as work:
+        if not models.BAND.weights.exists():
+            progress.start(GETTING)
+            get_model(progress.part)
         progress.start(READING)
         source = Path(work) / "source.wav"
         decode(song, source)
         duration = sf.info(source).duration
         progress.song_lasts(duration)
         progress.start(SEPARATING)
-        run_demucs(source, work, progress.part)
-        stems = Path(work) / MODEL / source.stem
+        stems, note = separate(source, Path(work), progress.part)
         progress.start(LISTENING)
         sounds, rate = read_stems(stems)
         tracks = write_tracks(in_the_song(sounds, rate), rate, folder)
@@ -85,6 +89,8 @@ def analyze(song: Path, title: str | None = None, progress: Progress | None = No
         progress.start(SECTIONS)
         chart = build_chart(title or song.stem, duration, beats, tracks)
         chart["sections"] = find_sections(source, chart["beats"], duration)
+        if note:
+            chart["note"] = note
         (folder / "song.json").write_text(json.dumps(chart))
         save_paces(LIBRARY / PACES, progress.finish())
         if worth_a_closer_look(chart):
@@ -103,11 +109,11 @@ def look_closer(folder: Path, chart: dict, work: Path, progress: Progress) -> No
     The second pass: finds the strings, woodwinds and brass in the "other" track. The song can be played
     while it runs. If it fails the song stays as it was, with a note that says why.
     """
-    progress.more([ORCHESTRA] if orchestra.WEIGHTS.exists() else [FETCHING, ORCHESTRA])
+    progress.more([ORCHESTRA] if models.ORCHESTRA.weights.exists() else [FETCHING, ORCHESTRA])
     try:
-        if not orchestra.WEIGHTS.exists():
+        if not models.ORCHESTRA.weights.exists():
             progress.start(FETCHING)
-            orchestra.fetch_weights(progress.part)
+            models.fetch(models.ORCHESTRA, progress.part)
         progress.start(ORCHESTRA)
         found = work / "orchestra"
         run_orchestra(folder / "stems" / f"{REST}.flac", found, progress.part)
@@ -132,10 +138,30 @@ def decode(song: Path, source: Path) -> None:
     )
 
 
+def get_model(heard: Heard = lambda share: None) -> None:
+    """Downloads the main separation model. Without it, for example offline, the older model steps in later."""
+    try:
+        models.fetch(models.BAND, heard)
+    except OSError:
+        pass
+
+
+def separate(source: Path, work: Path, heard: Heard = lambda share: None) -> tuple[Path, str]:
+    """
+    Separates the song into one recording per instrument. Returns the folder they are in, and a note
+    when the older model had to do it.
+    """
+    stems = work / "band"
+    if models.BAND.weights.exists() and follow(band.command(source, stems, DEVICES[0]), heard, GPU_MEMORY) == 0:
+        return stems, ""
+    run_demucs(source, str(work), heard)
+    return work / DEMUCS / source.stem, FALLBACK_NOTE
+
+
 def run_demucs(source: Path, out: str, heard: Heard = lambda share: None) -> None:
-    """Separates on the Apple GPU, or on the CPU when the GPU run fails. `heard` is told how far it is."""
+    """Separates with Demucs on the Apple GPU, or on the CPU when the GPU run fails. `heard` is told how far it is."""
     for device in DEVICES:
-        command = [sys.executable, "-m", "demucs", "-n", MODEL, "-d", device, "-o", out, str(source)]
+        command = [sys.executable, "-m", "demucs", "-n", DEMUCS, "-d", device, "-o", out, str(source)]
         if follow(command, heard) == 0:
             return
     raise RuntimeError(f"Instrument separation failed for {source}")

@@ -87,7 +87,7 @@ export function mountLibrary(root: HTMLElement): () => void {
       picker,
       notice,
       list,
-      el('p', { class: 'hint' }, 'You can also drop audio files anywhere on this page. A four-minute song takes less than a minute to analyze. A song with an orchestra then gets a slower second pass that finds its strings, woodwinds and brass. You can open the song while that runs.'),
+      el('p', { class: 'hint' }, 'You can also drop audio files anywhere on this page. A four-minute song takes about two minutes to analyze. A song with an orchestra then gets a slower second pass that finds its strings, woodwinds and brass. You can open the song while that runs.'),
       dropping,
     ),
   );

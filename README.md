@@ -64,11 +64,11 @@ Then open http://127.0.0.1:8772.
 
 The first start is slow: uv installs PyTorch and the other packages, and the page can take a
 couple of minutes to answer. Later starts take a few seconds. The first song you add also
-downloads the separation model, which is about 55 MB. After that, a four-minute song takes about
-half a minute to analyze on an M1 Max.
+downloads the separation model, which is about 700 MB, into the `models` folder. After that, a
+four-minute song takes about two minutes to analyze on an M1 Max.
 
 The first song that needs the second pass downloads a second model, which is 1.4 GB, into the
-`models` folder. The second pass takes a little over half a minute for each minute of music.
+same folder. The second pass takes a little over half a minute for each minute of music.
 
 ## Use it
 
@@ -106,6 +106,8 @@ solo and mute. Stop holds the song where it is, and a second press goes back to 
 - The second pass works best on classical recordings. In a busy band mix it finds less, and a
   saxophone section can land under Woodwinds or Brass. Plucked strings are sometimes left in
   Other.
+- Analysis shares the graphics chip with the stage and the console. It takes longer while a song
+  is open and playing, and while other heavy work runs on the computer.
 - If the second pass fails, for example without a network connection for the download, the song
   keeps its first set of strips and the library shows a note.
 - Separation is good and it's still a guess. You will sometimes hear a little of one instrument
@@ -128,8 +130,10 @@ solo and mute. Stop holds the song where it is, and a second press goes back to 
 
 ## How it works
 
-1. ffmpeg decodes the song, and [Demucs](https://github.com/adefossez/demucs) (`htdemucs_6s`)
-   splits it into vocals, drums, bass, guitar, piano and everything else.
+1. ffmpeg decodes the song, and the BS-Roformer SW model splits it into vocals, drums, bass,
+   guitar, piano and everything else. If that model cannot be downloaded or cannot run on the
+   computer, [Demucs](https://github.com/adefossez/demucs) (`htdemucs_6s`) does this step. It is
+   faster and less exact, and the library says so on the song.
 2. Each track is measured against the whole song. A track that is barely there is folded into
    Other, and the rest are saved as one FLAC file each. The song can be played from here on.
 3. If Other is a real part of the song, a second model listens to that track alone: the 53-stem
@@ -205,8 +209,8 @@ too, and the name of the instrument that went missing or showed up by mistake he
 
 ## Credits
 
-Ear Coach stands on [Demucs](https://github.com/adefossez/demucs), the MVSep Mega model and
-BS-Roformer code from
+Ear Coach stands on the BS-Roformer SW six-stem model, [Demucs](https://github.com/adefossez/demucs),
+the MVSep Mega model and BS-Roformer code from
 [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)
 by Roman Solovyev, which builds on [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) by
 Phil Wang, [librosa](https://librosa.org),
@@ -219,6 +223,8 @@ DM Mono.
 [MIT](LICENSE)
 
 The two files in `analysis/ear_coach/roformer/` come from Music-Source-Separation-Training and keep
-its MIT license. The models are downloaded from their authors and are not part of this repo. The
+its MIT license. The models are downloaded when first needed and are not part of this repo. The
+BS-Roformer SW weights come from a
+[community copy](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed) that states no license. The
 MVSep Mega weights have no license file of their own; their author has said they are MIT. Check
-that yourself before any commercial use.
+both yourself before any commercial use.

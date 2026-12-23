@@ -1,6 +1,6 @@
 import numpy as np
 
-from ear_coach import orchestra
+from ear_coach import models, orchestra
 
 RATE = 44100
 
@@ -46,29 +46,4 @@ def test_families_are_made_of_the_instruments_the_model_hears():
     heard = {"strings": one, "bass": 2 * one, "woodwind": 3 * one, "brass": 4 * one}
     found = orchestra.families(heard)
     assert {name: float(sound[0, 0]) for name, sound in found.items()} == {"strings": 3.0, "winds": 3.0, "brass": 4.0}
-    assert all(name in orchestra.KNOWN for names in orchestra.FAMILIES.values() for name in names)
-
-
-def test_model_listens_in_windows_that_overlap_by_half():
-    assert orchestra.windows(orchestra.WINDOW * 2) == [0, orchestra.STEP, 2 * orchestra.STEP, 3 * orchestra.STEP]
-    assert orchestra.windows(100) == [0]
-
-
-def test_windows_fade_into_each_other_but_not_at_the_ends_of_the_song():
-    length = orchestra.WINDOW * 2
-    first, middle, last = (orchestra.weight(start, length) for start in (0, orchestra.STEP, 3 * orchestra.STEP))
-    assert first[0] == 1.0 and first[-1] == 0.0
-    assert middle[0] == 0.0 and middle[-1] == 0.0 and middle[orchestra.WINDOW // 2] == 1.0
-    assert last[0] == 0.0 and last[-1] == 1.0
-
-
-def test_model_is_downloaded_once_and_only_appears_when_it_is_whole(tmp_path):
-    source = tmp_path / "source.ckpt"
-    source.write_bytes(b"w" * 3_000_000)
-    target = tmp_path / "models" / "model.ckpt"
-    heard = []
-    assert orchestra.fetch_weights(heard.append, source.as_uri(), target) == target
-    assert target.read_bytes() == source.read_bytes() and heard[-1] == 1.0 and heard == sorted(heard)
-    assert [path.name for path in target.parent.iterdir()] == ["model.ckpt"]
-    source.unlink()
-    assert orchestra.fetch_weights(heard.append, source.as_uri(), target) == target
+    assert all(name in models.ORCHESTRA.hears for names in orchestra.FAMILIES.values() for name in names)

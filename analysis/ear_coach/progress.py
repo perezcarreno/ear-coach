@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+GETTING = "Downloading the separation model"
 READING = "Reading the audio"
 SEPARATING = "Separating the instruments"
 LISTENING = "Listening to each instrument"
@@ -21,15 +22,16 @@ ORCHESTRA = "Finding the strings, woodwinds and brass"
 # each second of song. Measured on an Apple M-series laptop. The second number is the step's pace, and
 # every finished song corrects it for this computer.
 STEPS: dict[str, tuple[float, float]] = {
+    GETTING: (60.0, 0.0),  # once, and it depends on the connection, not on the song
     READING: (0.1, 0.001),
-    SEPARATING: (8.5, 0.061),
+    SEPARATING: (9.0, 0.45),
     LISTENING: (0.3, 0.018),
     BEAT: (1.5, 0.0015),
     SECTIONS: (0.2, 0.0047),
-    FETCHING: (120.0, 0.0),  # once, and it depends on the connection, not on the song
+    FETCHING: (120.0, 0.0),
     ORCHESTRA: (12.0, 0.56),
 }
-ONCE = {FETCHING}  # steps whose time says nothing about how fast this computer gets through a song
+ONCE = {GETTING, FETCHING}  # steps whose time says nothing about how fast this computer gets through a song
 SHORTEST_SONG = 60.0  # seconds. A shorter song is mostly start-up time and teaches little about pace
 TRUST = 0.3  # once a step has reported this much of its work, its own pace replaces the guess
 LATE = 1.5  # a step running this many times over its guess, plus a few seconds, is called slow
