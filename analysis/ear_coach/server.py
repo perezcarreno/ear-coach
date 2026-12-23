@@ -36,10 +36,14 @@ def create_app(analysis: Analysis | None = None, web: Path = WEB) -> FastAPI:
 
     @app.get("/api/songs")
     def list_songs() -> dict:
-        working = analysis.unfinished()
+        jobs = analysis.unfinished()
+        # A song on its second pass can already be played, so it is listed as ready with what is still going on.
+        more = {job["id"]: job for job in jobs if job["playable"] and job["state"] == "working"}
+        working = [job for job in jobs if job["id"] not in more]
         busy = {job["id"] for job in working if job["state"] != "failed"}
         ready = [library.summary(song_id) for song_id in library.song_ids() if song_id not in busy]
-        return {"ready": [song for song in ready if song], "working": working, "speeds": library.SPEEDS}
+        ready = [{**song, "more": more.get(song["id"])} for song in ready if song]
+        return {"ready": ready, "working": working, "speeds": library.SPEEDS}
 
     @app.post("/api/songs")
     def add_song(file: UploadFile) -> dict:

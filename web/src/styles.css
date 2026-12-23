@@ -607,3 +607,20 @@ a.song-main:hover h2 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* A second pass still at work on a song that can already be played, and what it could not do */
+.meta.more,
+.bar.top .more {
+  color: var(--volt);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar.top span.more {
+  flex: none;
+  white-space: nowrap;
+}
+
+.meta.note {
+  color: var(--alarm);
+}

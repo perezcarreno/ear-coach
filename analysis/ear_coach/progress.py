@@ -14,6 +14,8 @@ SEPARATING = "Separating the instruments"
 LISTENING = "Listening to each instrument"
 BEAT = "Finding the beat"
 SECTIONS = "Mapping the sections"
+FETCHING = "Downloading the orchestra model"
+ORCHESTRA = "Finding the strings, woodwinds and brass"
 
 # For each step: seconds before it gets to the song, such as loading a model, then seconds of work for
 # each second of song. Measured on an Apple M-series laptop. The second number is the step's pace, and
@@ -24,7 +26,10 @@ STEPS: dict[str, tuple[float, float]] = {
     LISTENING: (0.3, 0.018),
     BEAT: (1.5, 0.0015),
     SECTIONS: (0.2, 0.0047),
+    FETCHING: (120.0, 0.0),  # once, and it depends on the connection, not on the song
+    ORCHESTRA: (12.0, 0.56),
 }
+ONCE = {FETCHING}  # steps whose time says nothing about how fast this computer gets through a song
 SHORTEST_SONG = 60.0  # seconds. A shorter song is mostly start-up time and teaches little about pace
 TRUST = 0.3  # once a step has reported this much of its work, its own pace replaces the guess
 LATE = 1.5  # a step running this many times over its guess, plus a few seconds, is called slow
@@ -49,12 +54,19 @@ class Progress:
         self._mark: tuple[float, float] | None = None  # when the step first got somewhere, and how far it was
         self._took: dict[str, float] = {}
         self._best = 0.0
+        self._playable = False
 
     def plan(self, steps: Sequence[str], paces: dict[str, float] | None = None) -> None:
         """Sets the steps this song will go through. `paces` are the ones learned on this computer."""
         with self._lock:
             self._steps, self._paces = list(steps), dict(paces or {})
             self._planned = self._clock()
+
+    def more(self, steps: Sequence[str]) -> None:
+        """Starts a second round of steps for a song that can already be played while they run."""
+        with self._lock:
+            self._steps, self._at, self._took, self._best = list(steps), -1, {}, 0.0
+            self._planned, self._playable = self._clock(), True
 
     def song_lasts(self, seconds: float) -> None:
         with self._lock:
@@ -83,18 +95,22 @@ class Progress:
             if self._song is None or self._song < SHORTEST_SONG:
                 return paces
             for step, took in self._took.items():
+                if step in ONCE:
+                    continue
                 pace = max(took - STEPS[step][0], 0.0) / self._song
                 paces[step] = (paces[step] + pace) / 2 if step in paces else pace
+            self._paces = paces  # a second round of steps starts from what this one learned
             return paces
 
     def snapshot(self) -> dict:
         """What the library screen shows: the step, how far along the whole song is and how long is left."""
         with self._lock:
             if self._at < 0:
-                return {"stage": "", "step": 0, "steps": len(self._steps), "progress": 0.0, "remaining": None, "slow": False}
+                idle = {"stage": "", "step": 0, "steps": len(self._steps), "progress": 0.0, "remaining": None}
+                return {**idle, "slow": False, "playable": self._playable}
             now = self._clock()
             step = self._steps[self._at]
-            shown = {"stage": step, "step": self._at + 1, "steps": len(self._steps)}
+            shown = {"stage": step, "step": self._at + 1, "steps": len(self._steps), "playable": self._playable}
             if self._song is None:
                 return {**shown, "progress": 0.0, "remaining": None, "slow": False}
             left, slow = self._left(step, now)

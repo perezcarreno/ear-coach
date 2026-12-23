@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Job } from '../types';
-import { percent, stepText, timeLeft } from './progress';
+import { moreText, percent, stepText, timeLeft } from './progress';
 
-const job = (over: Partial<Job>): Job => ({ id: 'a', title: 'A', state: 'working', stage: 'Finding the notes', error: '', step: 2, steps: 7, progress: 0.4, remaining: 30, slow: false, ...over });
+const job = (over: Partial<Job>): Job => ({ id: 'a', title: 'A', state: 'working', stage: 'Finding the notes', error: '', step: 2, steps: 7, progress: 0.4, remaining: 30, slow: false, playable: false, ...over });
 
 describe('analysis progress in words', () => {
   it('names the step out of how many there are', () => {
@@ -21,6 +21,11 @@ describe('analysis progress in words', () => {
     expect(timeLeft(job({ remaining: null }))).toBe('Working out how long it will take');
     expect(timeLeft(job({ slow: true }))).toBe('Taking longer than usual');
     expect(timeLeft(job({ step: 0, remaining: null }))).toBe('');
+  });
+
+  it('sums up a second pass in one line', () => {
+    const second = job({ stage: 'Finding the strings, woodwinds and brass', step: 1, steps: 1, remaining: 200, playable: true });
+    expect(moreText(second)).toBe('Finding the strings, woodwinds and brass · 40% · About 4 minutes left');
   });
 
   it('keeps the percent between 0 and 100', () => {

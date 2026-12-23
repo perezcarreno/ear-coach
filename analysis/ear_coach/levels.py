@@ -15,6 +15,7 @@ LEAST_SHARE = 0.03  # an instrument is in the song when it plays for this share 
 LEAST_SECONDS = 3.0  # and for at least this long
 ALONE = 0.85  # an instrument with this share of a recording's energy is playing more or less alone
 LEAST_SHARE_BESIDE_A_SOLO = 0.2  # and what gets filed under other instruments is then mostly pieces of it
+WORTH_SPLITTING = 0.2  # unnamed instruments heard for this share of a song are worth a second, slower look
 LOUDEST = 99.5  # the percentile of a track's meter readings taken as its loudest, so one click does not set it
 RANGE_DB = 36.0  # how far below its loudest a track still shows on the map
 
@@ -40,6 +41,11 @@ def is_in_the_song(heard: float, duration: float, beside_a_solo: bool = False) -
     """Whether an instrument heard for this long counts as part of the song. The bar is higher beside a soloist."""
     share = LEAST_SHARE_BESIDE_A_SOLO if beside_a_solo else LEAST_SHARE
     return heard >= max(LEAST_SECONDS, share * duration)
+
+
+def is_worth_splitting(heard: float, duration: float) -> bool:
+    """Whether the instruments no one could name play for enough of the song to be told apart."""
+    return duration > 0 and heard >= WORTH_SPLITTING * duration
 
 
 def plays_alone(energies: list[float]) -> bool:

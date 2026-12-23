@@ -10,6 +10,11 @@ export function percent(job: Job): number {
   return Math.round(Math.min(Math.max(job.progress, 0), 1) * 100);
 }
 
+/** What a second pass is doing to a song that can already be played, in one line. */
+export function moreText(job: Job): string {
+  return [job.stage, `${percent(job)}%`, timeLeft(job)].filter(Boolean).join(' · ');
+}
+
 /** How long the analysis still needs, in words. Empty while the song waits for its turn. */
 export function timeLeft(job: Job): string {
   if (!job.step) return '';

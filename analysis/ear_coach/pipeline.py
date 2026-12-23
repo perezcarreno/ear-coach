@@ -4,6 +4,7 @@ Usage: uv run python -m ear_coach.pipeline "../songs/My Song.mp3"
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -16,8 +17,19 @@ import librosa
 import numpy as np
 import soundfile as sf
 
-from ear_coach import levels
-from ear_coach.progress import BEAT, LISTENING, READING, SECTIONS, SEPARATING, Progress, load_paces, save_paces
+from ear_coach import levels, orchestra
+from ear_coach.progress import (
+    BEAT,
+    FETCHING,
+    LISTENING,
+    ORCHESTRA,
+    READING,
+    SECTIONS,
+    SEPARATING,
+    Progress,
+    load_paces,
+    save_paces,
+)
 from ear_coach.structure import find_sections
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,9 +37,23 @@ LIBRARY = ROOT / "library"
 PACES = "timings.json"  # in the library: how fast this computer got through each step of earlier songs
 MODEL = "htdemucs_6s"  # the Demucs model that separates the most instruments
 DEVICES = ("mps", "cpu")
-# Every instrument the separation can return, in the order the mixer shows them, with the name on its strip.
-INSTRUMENTS = {"vocals": "Vocals", "drums": "Drums", "bass": "Bass", "guitar": "Guitar", "piano": "Piano", "other": "Other"}
+SEPARATED = ("vocals", "drums", "bass", "guitar", "piano", "other")  # what the first separation returns
+# Every instrument a song can end up with, in the order the mixer shows them, with the name on its strip.
+INSTRUMENTS = {
+    "vocals": "Vocals",
+    "drums": "Drums",
+    "bass": "Bass",
+    "guitar": "Guitar",
+    "piano": "Piano",
+    "strings": "Strings",
+    "winds": "Woodwinds",
+    "brass": "Brass",
+    "other": "Other",
+}
 REST = "other"  # where the sound of an instrument that is not in the song goes, so nothing is lost
+# The second pass may use this share of the memory the Apple GPU offers. Past it the pass fails
+# instead of pushing the rest of the computer into swap.
+GPU_MEMORY = {"PYTORCH_MPS_HIGH_WATERMARK_RATIO": "0.3", "PYTORCH_MPS_LOW_WATERMARK_RATIO": "0.25"}
 STEPS = (READING, SEPARATING, LISTENING, BEAT, SECTIONS)
 SR = 22050  # for beat tracking
 FEWEST_BEATS = 8  # with fewer than this the drums are missing, and the whole song is tracked instead
@@ -59,9 +85,39 @@ def analyze(song: Path, title: str | None = None, progress: Progress | None = No
         progress.start(SECTIONS)
         chart = build_chart(title or song.stem, duration, beats, tracks)
         chart["sections"] = find_sections(source, chart["beats"], duration)
+        (folder / "song.json").write_text(json.dumps(chart))
+        save_paces(LIBRARY / PACES, progress.finish())
+        if worth_a_closer_look(chart):
+            look_closer(folder, chart, Path(work), progress)
+    return folder
+
+
+def worth_a_closer_look(chart: dict) -> bool:
+    """Whether the instruments the first separation could not name are a real part of the song."""
+    rest = [track for track in chart["tracks"] if track["id"] == REST]
+    return bool(rest) and levels.is_worth_splitting(rest[0]["heard"], chart["duration"])
+
+
+def look_closer(folder: Path, chart: dict, work: Path, progress: Progress) -> None:
+    """
+    The second pass: finds the strings, woodwinds and brass in the "other" track. The song can be played
+    while it runs. If it fails the song stays as it was, with a note that says why.
+    """
+    progress.more([ORCHESTRA] if orchestra.WEIGHTS.exists() else [FETCHING, ORCHESTRA])
+    try:
+        if not orchestra.WEIGHTS.exists():
+            progress.start(FETCHING)
+            orchestra.fetch_weights(progress.part)
+        progress.start(ORCHESTRA)
+        found = work / "orchestra"
+        run_orchestra(folder / "stems" / f"{REST}.flac", found, progress.part)
+        sounds, rate = read_tracks(folder / "stems", [track["id"] for track in chart["tracks"] if track["id"] != REST])
+        sounds.update(read_tracks(found, [*orchestra.FAMILIES, REST])[0])
+        chart["tracks"] = write_tracks(in_the_song(sounds, rate), rate, folder)
+    except Exception as problem:  # the song is already in the library, and must stay playable
+        chart["note"] = f"The strings, woodwinds and brass could not be told apart: {str(problem) or type(problem).__name__}"
     (folder / "song.json").write_text(json.dumps(chart))
     save_paces(LIBRARY / PACES, progress.finish())
-    return folder
 
 
 def slugify(name: str) -> str:
@@ -80,29 +136,51 @@ def run_demucs(source: Path, out: str, heard: Heard = lambda share: None) -> Non
     """Separates on the Apple GPU, or on the CPU when the GPU run fails. `heard` is told how far it is."""
     for device in DEVICES:
         command = [sys.executable, "-m", "demucs", "-n", MODEL, "-d", device, "-o", out, str(source)]
-        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as run:
-            heard(0.0)
-            printed = b""
-            while chunk := run.stderr.read1(4096):
-                printed = printed[-16:] + chunk  # a number can be cut in two between chunks
-                share = last_share(printed)
-                if share is not None:
-                    heard(share)
-        if run.returncode == 0:
+        if follow(command, heard) == 0:
             return
     raise RuntimeError(f"Instrument separation failed for {source}")
 
 
+def run_orchestra(track: Path, out: Path, heard: Heard = lambda share: None) -> None:
+    """Runs the second pass on the Apple GPU, or on the CPU when the GPU run fails."""
+    for device in DEVICES:
+        if follow(orchestra.command(track, out, device), heard, GPU_MEMORY) == 0:
+            return
+    raise RuntimeError("the orchestra model did not finish")
+
+
+def follow(command: list[str], heard: Heard, settings: dict[str, str] | None = None) -> int:
+    """Runs a separation program and tells `heard` how far it says it is. Returns its exit code."""
+    with subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env={**os.environ, **(settings or {})}
+    ) as run:
+        heard(0.0)
+        printed = b""
+        while chunk := run.stderr.read1(4096):
+            printed = printed[-16:] + chunk  # a number can be cut in two between chunks
+            share = last_share(printed)
+            if share is not None:
+                heard(share)
+    return run.returncode
+
+
 def last_share(printed: bytes) -> float | None:
-    """How far Demucs says it is, from 0 to 1, in a piece of its progress bar. None when the piece has no number."""
+    """How far a separation says it is, from 0 to 1, in a piece of its progress bar. None when the piece has no number."""
     found = PERCENT.findall(printed)
     return min(int(found[-1]), 100) / 100 if found else None
 
 
 def read_stems(stems: Path) -> tuple[Sounds, int]:
     """The separated recordings by instrument, and their sample rate."""
-    sounds = {name: sf.read(stems / f"{name}.wav", dtype="float32", always_2d=True)[0] for name in INSTRUMENTS}
+    sounds = {name: sf.read(stems / f"{name}.wav", dtype="float32", always_2d=True)[0] for name in SEPARATED}
     return sounds, sf.info(stems / f"{REST}.wav").samplerate
+
+
+def read_tracks(folder: Path, names: list[str]) -> tuple[Sounds, int]:
+    """The recordings with these names in a folder, whatever kind of audio file each one is, and their sample rate."""
+    files = {name: next(folder.glob(f"{name}.*")) for name in names}
+    sounds = {name: sf.read(file, dtype="float32", always_2d=True)[0] for name, file in files.items()}
+    return sounds, sf.info(next(iter(files.values()))).samplerate
 
 
 def in_the_song(sounds: Sounds, rate: int) -> Sounds:
@@ -128,16 +206,25 @@ def in_the_song(sounds: Sounds, rate: int) -> Sounds:
 
 
 def write_tracks(sounds: Sounds, rate: int, folder: Path) -> list[dict]:
-    """Stores one recording per instrument, replacing any earlier analysis, and returns what the mixer shows of each."""
-    shutil.rmtree(folder, ignore_errors=True)
-    (folder / "stems").mkdir(parents=True)
+    """
+    Stores one recording per instrument and returns what the mixer shows of each. Earlier recordings and
+    their slowed copies are replaced in one move once the new ones are written, so a song that is being
+    played never has half of its tracks.
+    """
+    fresh = folder / "stems.part"
+    shutil.rmtree(fresh, ignore_errors=True)
+    fresh.mkdir(parents=True)
     mix = sum(sounds.values())
     tracks = []
     for name in INSTRUMENTS:
         if name not in sounds:
             continue
-        sf.write(folder / "stems" / f"{name}.flac", sounds[name], rate)
+        sf.write(fresh / f"{name}.flac", sounds[name], rate)
         tracks.append(describe(name, sounds[name], mix, rate))
+    for earlier in folder.glob("stems*"):
+        if earlier != fresh:
+            shutil.rmtree(earlier)
+    fresh.rename(folder / "stems")
     return tracks
 
 

@@ -17,6 +17,9 @@ It is a sibling of [Bass Coach](https://github.com/perezcarreno/bass-coach) and
 - **A track per instrument.** Vocals, drums, bass, guitar and piano each get their own track, and
   everything else in the song goes to a track called Other. Only instruments that are really in
   the song get a strip.
+- **Strings, woodwinds and brass for songs with an orchestra.** When Other is a real part of the
+  song, a slower second pass splits it into those three families. You can open and play the song
+  while that runs, and the new strips appear when it is done.
 - **A stage that shows who is playing.** Each instrument stands in its own place in a 3D theater,
   with a lamp over it. The beam, the pool of light on the floor and the instrument itself get
   brighter as it plays louder, measured against that instrument's own loudest moments, so a quiet
@@ -62,6 +65,9 @@ couple of minutes to answer. Later starts take a few seconds. The first song you
 downloads the separation model, which is about 55 MB. After that, a four-minute song takes about
 half a minute to analyze on an M1 Max.
 
+The first song that needs the second pass downloads a second model, which is 1.4 GB, into the
+`models` folder. The second pass takes a little over half a minute for each minute of music.
+
 ## Use it
 
 1. Click **Add songs**, or drop audio files anywhere on the page. MP3, FLAC, WAV, M4A, AAC, OGG,
@@ -90,10 +96,16 @@ solo and mute.
 
 ## Good to know
 
-- **Six kinds of track are the limit for now.** Violins, trumpets, saxophones, synths and every
-  other instrument without a track of its own are all in **Other**. Splitting those apart on a
-  home computer does not work well enough yet. The notes under "Make it your own" say what was
-  tried.
+- **Families, not single instruments.** The second pass tells strings, woodwinds and brass apart.
+  It does not split violins from violas or a flute from a clarinet. The notes under "Make it your
+  own" say what was tried. Synths and anything else without a track of its own stay in **Other**.
+- The second pass only runs when Other is audible for at least a fifth of the song. A pop song
+  with a few horn stabs keeps its Other strip and is ready as fast as before.
+- The second pass works best on classical recordings. In a busy band mix it finds less, and a
+  saxophone section can land under Woodwinds or Brass. Plucked strings are sometimes left in
+  Other.
+- If the second pass fails, for example without a network connection for the download, the song
+  keeps its first set of strips and the library shows a note.
 - Separation is good and it's still a guess. You will sometimes hear a little of one instrument
   in another's track, most often between piano, guitar and Other.
 - An instrument needs to play for a few seconds, and for at least 3% of the song, to get a strip.
@@ -117,14 +129,19 @@ solo and mute.
 1. ffmpeg decodes the song, and [Demucs](https://github.com/adefossez/demucs) (`htdemucs_6s`)
    splits it into vocals, drums, bass, guitar, piano and everything else.
 2. Each track is measured against the whole song. A track that is barely there is folded into
-   Other, and the rest are saved as one FLAC file each.
-3. The loudness of every track through the song is stored for the map, along with the level of
+   Other, and the rest are saved as one FLAC file each. The song can be played from here on.
+3. If Other is a real part of the song, a second model listens to that track alone: the 53-stem
+   "MVSep Mega" BS-Roformer from
+   [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training).
+   Its strings, woodwind and brass estimates are used to share the Other track out, band by band,
+   so the new strips and what is left of Other still add up to the recording.
+4. The loudness of every track through the song is stored for the map, along with the level of
    its loudest moments.
-4. Beats come from the drum track and the sections from the full mix.
-5. The browser plays every track at once with WebAudio. Each one runs through a meter and its own
+5. Beats come from the drum track and the sections from the full mix.
+6. The browser plays every track at once with WebAudio. Each one runs through a meter and its own
    fader into the master fader. The meters drive the stage and the console, which are both drawn
    with [Three.js](https://threejs.org).
-6. Slowed-down versions are made by ffmpeg the first time you ask for a speed. All tracks are
+7. Slowed-down versions are made by ffmpeg the first time you ask for a speed. All tracks are
    stretched in one pass so they stay lined up.
 
 ## Work on it
@@ -156,29 +173,41 @@ Where things live:
   `props.ts` builds their shapes, `set.ts` the stage itself and `house.ts` the seats and walls.
 - `web/src/console/` holds the 3D console. `geometry.ts` has its sizes and `desk.ts` builds it
   and handles the mouse.
-- `songs/` holds the files you add. `library/` holds one folder per analyzed song. Both are
-  ignored by git.
+- `songs/` holds the files you add, `library/` holds one folder per analyzed song, and `models/`
+  holds the downloaded second-pass model. All three are ignored by git.
 
 ## Make it your own
 
 Fork it and change whatever you like. The colors live in `web/src/theme.ts` and at the top of
 `web/src/styles.css`, which makes a new look a quick first change.
 
-The most wanted next step is more instruments. A second model was tried on top of Demucs: the
-53-stem "MVSep Mega" model from
-[Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training).
-On the test songs it could pull a combined winds and brass group out of the Other track, but it
-could not tell a trumpet from a saxophone or find the strings in an orchestra, and it took about
-ten times as long as Demucs. To add a model, return more named recordings from the separation
-step in `analysis/ear_coach/pipeline.py` and list them in `INSTRUMENTS`. The stage already has a
-place, a shape and a color for `strings`, `brass` and `winds`.
+The most wanted next step is single instruments. The second pass was scored on a test mix made
+from recordings of each orchestra part played alone, where 0 dB means as much error as signal and
+10 dB is clean. Families came out well: strings 8 to 11 dB, woodwinds 8 dB, horns 6 dB. Inside
+the strings, violins as a group reached 7 to 8 dB, but viola and cello stayed near 1 dB, with half
+of the viola landing in the cello track. Flute, clarinet and bassoon reached 3 to 6 dB. That is
+why the app stops at families.
+
+Other models that were tried: a strings-only BS-Roformer
+([gilliaan](https://huggingface.co/gilliaan/Stem-Separation-Models)) scored about 2 dB higher on
+string sections and would be a good optional extra. Meta's DeFormer needed far more memory than a
+64 GB Mac has to spare, and SAM Audio's small model could not tell the instruments apart.
+
+The second pass lives in `analysis/ear_coach/orchestra.py`. `FAMILIES` lists which of the model's
+53 instruments make up each strip, so trying violins or a flute as strips of their own is a small
+change there and in `INSTRUMENTS` in `pipeline.py`. The stage gives a spare place and color to
+any kind of track it does not know.
 
 If you build something, open an issue or a pull request and share it. Bug reports are welcome
 too, and the name of the instrument that went missing or showed up by mistake helps a lot.
 
 ## Credits
 
-Ear Coach stands on [Demucs](https://github.com/adefossez/demucs), [librosa](https://librosa.org),
+Ear Coach stands on [Demucs](https://github.com/adefossez/demucs), the MVSep Mega model and
+BS-Roformer code from
+[Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)
+by Roman Solovyev, which builds on [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) by
+Phil Wang, [librosa](https://librosa.org),
 [PyTorch](https://pytorch.org), [FastAPI](https://fastapi.tiangolo.com),
 [Three.js](https://threejs.org) and [Vite](https://vite.dev). The typefaces are Instrument Sans and
 DM Mono.
@@ -186,3 +215,8 @@ DM Mono.
 ## License
 
 [MIT](LICENSE)
+
+The two files in `analysis/ear_coach/roformer/` come from Music-Source-Separation-Training and keep
+its MIT license. The models are downloaded from their authors and are not part of this repo. The
+MVSep Mega weights have no license file of their own; their author has said they are MIT. Check
+that yourself before any commercial use.

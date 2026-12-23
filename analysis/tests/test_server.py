@@ -32,7 +32,7 @@ def write_song(folder, title="My Song", tracks=("vocals", "piano")):
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "LIBRARY", tmp_path / "library")
     monkeypatch.setattr(server, "SONGS", tmp_path / "songs")
-    gate = threading.Event()
+    gate, more = threading.Event(), threading.Event()
 
     def fake_analyze(song, title, progress):
         progress.plan(STEPS)
@@ -42,10 +42,14 @@ def app(tmp_path, monkeypatch):
         if "broken" in song.name:
             raise RuntimeError("could not read it")
         write_song(pipeline.LIBRARY / pipeline.slugify(song.stem), title)
+        if "orchestra" in song.name:
+            progress.more(STEPS[1:])
+            progress.start(STEPS[1])
+            more.wait(5)
 
     analysis = Analysis(fake_analyze)
     client = TestClient(server.create_app(analysis, web=tmp_path / "no-web"))
-    client.gate, client.analysis = gate, analysis
+    client.gate, client.more, client.analysis = gate, more, analysis
     return client
 
 
@@ -174,3 +178,28 @@ def test_working_song_reports_its_step_and_how_long_is_left(app):
     assert job["remaining"] > 0 and 0 <= job["progress"] < 1 and not job["slow"]
     app.gate.set()
     app.analysis.wait()
+
+
+def test_song_on_its_second_pass_can_be_opened_and_says_what_is_still_going_on(app):
+    upload(app, "With orchestra.mp3")
+    app.gate.set()
+    for _ in range(500):
+        songs = app.get("/api/songs").json()
+        if songs["ready"] and songs["ready"][0]["more"]:
+            break
+    assert songs["working"] == []
+    song = songs["ready"][0]
+    assert (song["title"], song["more"]["stage"], song["more"]["playable"]) == ("With orchestra", STEPS[1], True)
+    assert app.get("/api/songs/with-orchestra").json()["title"] == "With orchestra"
+    assert app.delete("/api/songs/with-orchestra").status_code == 409
+    app.more.set()
+    app.analysis.wait()
+    assert app.get("/api/songs").json()["ready"][0]["more"] is None
+
+
+def test_song_lists_what_its_analysis_could_not_do(app, tmp_path):
+    write_song(tmp_path / "library" / "my-song")
+    assert app.get("/api/songs").json()["ready"][0]["note"] == ""
+    chart = json.loads((tmp_path / "library" / "my-song" / "song.json").read_text())
+    (tmp_path / "library" / "my-song" / "song.json").write_text(json.dumps({**chart, "note": "The brass could not be told apart"}))
+    assert app.get("/api/songs").json()["ready"][0]["note"] == "The brass could not be told apart"

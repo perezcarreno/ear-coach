@@ -7,12 +7,14 @@ import { type Settings, loadSettings, saveSettings } from '../settings';
 import { Stage } from '../stage/scene';
 import { clock } from '../theme';
 import type { Chart } from '../types';
+import { moreText } from '../ui/progress';
 import { CHEVRON_LEFT, el, icon } from '../ui/dom';
 import { SectionMap } from '../ui/sectionmap';
 import { Mixer } from './mixer';
 
 const SPEEDS = [50, 60, 70, 80, 90, 100];
 const SKIP_SECONDS = 5;
+const MORE_POLL_MS = 3000;
 
 /** One song open on the console: the stage shows what each instrument is doing, and the console decides what you hear. */
 export class Session {
@@ -56,11 +58,16 @@ export class Session {
   private lastFrame = performance.now();
   private closed = false;
   private readonly onKey = (event: KeyboardEvent) => this.key(event);
+  private readonly moreLine = el('span', { class: 'more', hidden: true });
+  private readonly moreButton = el('button', { class: 'button more', hidden: true, onclick: () => reopen() }, 'New instruments are ready. Show them');
+  private moreTimer = 0;
+  private outdated = false; // the second pass has finished, and this screen still shows the tracks from before it
 
   static async open(root: HTMLElement, songId: string): Promise<Session> {
     const chart = await api.chart(songId);
     const session = new Session(root, songId, chart);
     await session.loadSpeed(100);
+    void session.watchSecondPass(false);
     return session;
   }
 
@@ -103,6 +110,7 @@ export class Session {
 
   close(): void {
     this.closed = true;
+    window.clearTimeout(this.moreTimer);
     cancelAnimationFrame(this.frameId);
     window.removeEventListener('keydown', this.onKey);
     this.stage.dispose();
@@ -119,6 +127,8 @@ export class Session {
       el('h1', {}, this.chart.title),
       el('span', { class: 'tempo' }, `${Math.round(this.chart.tempo)} BPM`),
       el('span', { class: 'tempo' }, found),
+      this.moreLine,
+      this.moreButton,
       el('span', { class: 'spacer' }),
       el('span', { class: 'tip' }, 'Press SOLO on a strip, or click an instrument on stage, to hear it alone.'),
     );
@@ -149,6 +159,7 @@ export class Session {
   }
 
   private async loadSpeed(speed: number): Promise<void> {
+    if (this.outdated) return reopen(); // the slowed copies now hold the new instruments, not the ones on screen
     this.busy.textContent = speed === 100 ? 'Loading the recordings' : `Slowing the recordings to ${speed}%`;
     this.busy.hidden = false;
     try {
@@ -185,6 +196,31 @@ export class Session {
   private toggle(): void {
     this.engine.toggle();
     this.showPlaying();
+    if (this.outdated && !this.engine.playing) reopen();
+  }
+
+  /**
+   * Follows the second pass while this song is open. When it ends, the song's recordings have been
+   * replaced, so the screen opens again with the new instruments: at once if nothing is playing,
+   * otherwise at the next pause or on the button.
+   */
+  private async watchSecondPass(running: boolean): Promise<void> {
+    const song = await api
+      .library()
+      .then((library) => library.ready.find((each) => each.id === this.songId))
+      .catch(() => undefined);
+    if (this.closed) return;
+    const more = song?.more ?? null;
+    this.moreLine.hidden = !more;
+    if (more) {
+      this.moreLine.textContent = moreText(more);
+    } else if (running && song) {
+      this.outdated = true;
+      this.moreButton.hidden = false;
+      if (!this.engine.playing) reopen();
+      return;
+    }
+    if (more || !song) this.moreTimer = window.setTimeout(() => void this.watchSecondPass(Boolean(more) || running), MORE_POLL_MS);
   }
 
   private showPlaying(): void {
@@ -261,4 +297,9 @@ export class Session {
     event.preventDefault();
     action();
   }
+}
+
+/** Opens the song on screen again from what the library holds now. */
+function reopen(): void {
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
 }

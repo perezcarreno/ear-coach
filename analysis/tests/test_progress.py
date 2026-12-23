@@ -1,7 +1,7 @@
 import pytest
 
 from ear_coach import progress
-from ear_coach.progress import BEAT, SEPARATING, STEPS, Progress
+from ear_coach.progress import BEAT, FETCHING, ORCHESTRA, SEPARATING, STEPS, Progress
 
 
 class Clock:
@@ -31,14 +31,15 @@ def expected(step, song=100.0):
 
 
 def test_song_waiting_for_its_turn_has_no_step_yet():
-    assert Progress().snapshot() == {"stage": "", "step": 0, "steps": 0, "progress": 0.0, "remaining": None, "slow": False}
+    assert Progress().snapshot() == {"stage": "", "step": 0, "steps": 0, "progress": 0.0, "remaining": None, "slow": False, "playable": False}
 
 
 def test_time_left_is_unknown_until_the_song_length_is(clock):
     tracked = Progress(clock=clock)
     tracked.plan([SEPARATING, BEAT])
     tracked.start(SEPARATING)
-    assert tracked.snapshot() == {"stage": SEPARATING, "step": 1, "steps": 2, "progress": 0.0, "remaining": None, "slow": False}
+    waiting = {"stage": SEPARATING, "step": 1, "steps": 2, "progress": 0.0, "remaining": None, "slow": False, "playable": False}
+    assert tracked.snapshot() == waiting
 
 
 def test_time_left_counts_this_step_and_the_ones_after_it(clock):
@@ -107,3 +108,29 @@ def test_paces_are_remembered_between_runs_and_a_bad_file_is_ignored(tmp_path):
     assert progress.load_paces(file) == {BEAT: 0.1}
     file.write_text("not json")
     assert progress.load_paces(file) == {}
+
+
+def test_second_round_of_steps_starts_over_on_a_song_that_can_be_played(clock):
+    tracked = started(clock)
+    clock.now += 50
+    tracked.finish()
+    tracked.more([FETCHING, ORCHESTRA])
+    assert tracked.snapshot()["playable"] and tracked.snapshot()["step"] == 0
+    tracked.start(ORCHESTRA)
+    shown = tracked.snapshot()
+    assert (shown["stage"], shown["step"], shown["steps"], shown["playable"]) == (ORCHESTRA, 2, 2, True)
+    assert shown["remaining"] == pytest.approx(expected(ORCHESTRA), abs=0.1) and shown["progress"] < 0.01
+
+
+def test_second_round_keeps_what_the_first_learned_and_a_download_teaches_nothing(clock):
+    tracked = started(clock, steps=(SEPARATING,))
+    clock.now += STEPS[SEPARATING][0] + 20  # 0.2 seconds for each second of song
+    first = tracked.finish()
+    tracked.more([FETCHING, ORCHESTRA])
+    tracked.start(FETCHING)
+    clock.now += 300
+    tracked.start(ORCHESTRA)
+    clock.now += STEPS[ORCHESTRA][0] + 100
+    learned = tracked.finish()
+    assert learned[SEPARATING] == first[SEPARATING] == pytest.approx(0.2)
+    assert learned[ORCHESTRA] == pytest.approx(1.0) and FETCHING not in learned

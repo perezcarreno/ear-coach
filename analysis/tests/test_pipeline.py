@@ -3,7 +3,8 @@ import json
 import numpy as np
 import soundfile as sf
 
-from ear_coach import pipeline
+from ear_coach import orchestra, pipeline
+from ear_coach.progress import Progress
 
 RATE = 8000
 
@@ -95,3 +96,59 @@ def test_chart_lists_the_tracks_and_only_the_beats_inside_the_song():
     assert chart["beats"] == [0.5, 1.0, 1.5]
     assert chart["tracks"] == [{"id": "piano"}] and chart["level_rate"] == 4
     json.dumps(chart)
+
+
+def chart_with(tracks, duration=10.0):
+    return {"duration": duration, "tracks": [{"id": name, "heard": heard} for name, heard in tracks.items()]}
+
+
+def test_second_pass_is_for_songs_where_unnamed_instruments_play_a_real_part():
+    assert pipeline.worth_a_closer_look(chart_with({"piano": 9.0, "other": 2.0}))
+    assert not pipeline.worth_a_closer_look(chart_with({"vocals": 9.0, "other": 1.5}))
+    assert not pipeline.worth_a_closer_look(chart_with({"piano": 9.0}))
+
+
+def stored(tmp_path, monkeypatch, **playing):
+    """A song after its first pass, and a model that is already on this computer."""
+    monkeypatch.setattr(orchestra, "WEIGHTS", tmp_path / "model.ckpt")
+    orchestra.WEIGHTS.write_bytes(b"weights")
+    folder = tmp_path / "my-song"
+    sounds = {name: tone(10.0, level) for name, level in playing.items()}
+    chart = pipeline.build_chart("My Song", 10.0, [0.5, 1.0], pipeline.write_tracks(sounds, RATE, folder))
+    (folder / "stems-70").mkdir()  # a slowed copy made since
+    return folder, chart
+
+
+def test_second_pass_splits_the_rest_into_families_and_keeps_the_whole(tmp_path, monkeypatch):
+    folder, chart = stored(tmp_path, monkeypatch, piano=0.2, other=0.3)
+
+    def fake_orchestra(track, out, heard):
+        out.mkdir()
+        for name, level in {"strings": 0.2, "winds": 0.15, "brass": 0.0005, "other": 0.0005}.items():
+            sf.write(out / f"{name}.wav", tone(10.0, level), RATE, subtype="FLOAT")
+
+    monkeypatch.setattr(pipeline, "run_orchestra", fake_orchestra)
+    monkeypatch.setattr(pipeline, "LIBRARY", tmp_path)
+    (tmp_path / "work").mkdir()
+    pipeline.look_closer(folder, chart, tmp_path / "work", Progress())
+    saved = json.loads((folder / "song.json").read_text())
+    assert [track["name"] for track in saved["tracks"]] == ["Piano", "Strings", "Woodwinds"]
+    assert "note" not in saved and saved["beats"] == [0.5, 1.0]
+    assert sorted(path.name for path in folder.iterdir()) == ["song.json", "stems"]
+    together = sum(sf.read(file, dtype="float32")[0] for file in (folder / "stems").iterdir())
+    assert np.abs(together - tone(10.0, 0.2 + 0.2 + 0.15 + 0.0005 + 0.0005)).max() < 0.001
+
+
+def test_song_stays_as_it_was_when_the_second_pass_fails(tmp_path, monkeypatch):
+    folder, chart = stored(tmp_path, monkeypatch, piano=0.2, other=0.3)
+
+    def broken(track, out, heard):
+        raise RuntimeError("the orchestra model did not finish")
+
+    monkeypatch.setattr(pipeline, "run_orchestra", broken)
+    monkeypatch.setattr(pipeline, "LIBRARY", tmp_path)
+    pipeline.look_closer(folder, chart, tmp_path, Progress())
+    saved = json.loads((folder / "song.json").read_text())
+    assert [track["name"] for track in saved["tracks"]] == ["Piano", "Other"]
+    assert saved["note"].endswith("the orchestra model did not finish")
+    assert (folder / "stems" / "other.flac").exists() and (folder / "stems-70").exists()

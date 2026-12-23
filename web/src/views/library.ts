@@ -2,7 +2,7 @@ import { api } from '../api';
 import { clock } from '../theme';
 import type { Job, Library, SongSummary } from '../types';
 import { carefulButton, el } from '../ui/dom';
-import { percent, stepText, timeLeft } from '../ui/progress';
+import { moreText, percent, stepText, timeLeft } from '../ui/progress';
 
 const POLL_MS = 1000;
 
@@ -34,11 +34,18 @@ export function mountLibrary(root: HTMLElement): () => void {
     try {
       const library = await api.library();
       if (closed) return;
-      const lineup = JSON.stringify([library.ready, library.working.map((job) => [job.id, job.state, job.error])]);
+      // The second pass reports new numbers every time, and they must not redraw the whole list.
+      const steady = library.ready.map((song) => ({ ...song, more: Boolean(song.more) }));
+      const lineup = JSON.stringify([steady, library.working.map((job) => [job.id, job.state, job.error])]);
       if (lineup !== listed) list.replaceChildren(...rows(library, working, refresh, say));
       listed = lineup;
       for (const job of library.working) if (job.state !== 'failed') working.get(job.id)?.show(job);
-      if (library.working.some((job) => job.state !== 'failed')) timer = window.setTimeout(refresh, POLL_MS);
+      for (const song of library.ready) {
+        const line = song.more && list.querySelector(`[data-more="${song.id}"]`);
+        if (line) line.textContent = moreText(song.more!);
+      }
+      const unfinished = library.working.some((job) => job.state !== 'failed') || library.ready.some((song) => song.more);
+      if (unfinished) timer = window.setTimeout(refresh, POLL_MS);
     } catch (problem) {
       say(`The library could not be loaded. ${(problem as Error).message}`);
     }
@@ -80,7 +87,7 @@ export function mountLibrary(root: HTMLElement): () => void {
       picker,
       notice,
       list,
-      el('p', { class: 'hint' }, 'You can also drop audio files anywhere on this page. A four-minute song takes less than a minute to analyze.'),
+      el('p', { class: 'hint' }, 'You can also drop audio files anywhere on this page. A four-minute song takes less than a minute to analyze. A song with an orchestra then gets a slower second pass that finds its strings, woodwinds and brass. You can open the song while that runs.'),
       dropping,
     ),
   );
@@ -166,13 +173,20 @@ function songRow(song: SongSummary, act: Act): HTMLElement {
   return el(
     'article',
     { class: 'song' },
-    el('a', { class: 'song-main', href: `#/song/${song.id}` }, el('h2', {}, song.title), el('p', { class: 'meta' }, ...facts.map((fact) => el('span', {}, fact)))),
+    el(
+      'a',
+      { class: 'song-main', href: `#/song/${song.id}` },
+      el('h2', {}, song.title),
+      el('p', { class: 'meta' }, ...facts.map((fact) => el('span', {}, fact))),
+      song.more ? el('p', { class: 'meta more', 'data-more': song.id }, moreText(song.more)) : null,
+      song.note ? el('p', { class: 'meta note' }, song.note) : null,
+    ),
     el(
       'div',
       { class: 'song-actions' },
       el('a', { class: 'button', href: `#/song/${song.id}` }, 'Open'),
-      el('button', { class: 'quiet', title: 'Separate the instruments again from the original file', onclick: act(() => api.analyzeAgain(song.id)) }, 'Analyze again'),
-      remove,
+      // the second pass is still writing this song's recordings, so they cannot be redone or removed yet
+      ...(song.more ? [] : [el('button', { class: 'quiet', title: 'Separate the instruments again from the original file', onclick: act(() => api.analyzeAgain(song.id)) }, 'Analyze again'), remove]),
     ),
   );
 }

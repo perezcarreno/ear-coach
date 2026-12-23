@@ -29,6 +29,8 @@ export interface SongSummary {
   duration: number;
   tempo: number;
   tracks: string[]; // the names of the instruments found
+  note: string; // something the analysis could not do, in words. Empty when all went well
+  more: Job | null; // the second pass still at work on this song, which can be played meanwhile
 }
 
 export interface Job {
@@ -42,6 +44,7 @@ export interface Job {
   progress: number; // how far along the whole analysis is, from 0 to 1
   remaining: number | null; // seconds left, once the song's length is known
   slow: boolean; // the step is running well past its usual time
+  playable: boolean; // the song can already be opened while this goes on
 }
 
 export interface Library {

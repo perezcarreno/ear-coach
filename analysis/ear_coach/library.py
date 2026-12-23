@@ -41,6 +41,7 @@ def summary(song_id: str) -> dict | None:
         "duration": chart["duration"],
         "tempo": chart["tempo"],
         "tracks": [track["name"] for track in chart["tracks"]],
+        "note": chart.get("note", ""),
     }
 
 
